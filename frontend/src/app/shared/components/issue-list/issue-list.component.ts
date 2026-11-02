@@ -8,7 +8,7 @@ import {
   signal,
 } from '@angular/core';
 
-import { AnalysisIssue, Correction } from '../../../core/api/api.types';
+import { AnalysisIssue, Correction, IssueCounts, IssueKind } from '../../../core/api/api.types';
 import { BadgeComponent } from '../badge/badge.component';
 import { ButtonComponent } from '../button/button.component';
 import { createFieldId } from '../field/field-id';
@@ -20,12 +20,22 @@ import {
   causeLabel,
   isAdvplIssue,
   issueLanguage,
+  issueKind,
   issueLocation,
+  issueStateBadge,
+  issueTrackId,
   originBadge,
   severityLabel,
   severityTone,
   sortIssues,
 } from './issue-presentation';
+
+type IssueFilter = 'all' | IssueKind;
+
+interface IssueFilterOption {
+  readonly id: IssueFilter;
+  readonly label: string;
+}
 
 /**
  * Accessible issue list shared by the live result and the persisted detail.
@@ -43,6 +53,11 @@ import {
 })
 export class IssueListComponent {
   readonly issues = input<readonly AnalysisIssue[]>([]);
+  /**
+   * Canonical counters of the analysis. When absent, the counters are derived
+   * from the issue `kind`/severity so a legacy payload still gets filters.
+   */
+  readonly issueCounts = input<IssueCounts | null>(null);
   readonly source = input('');
   readonly language = input<string | null>(null);
   readonly file = input<string | null>(null);
@@ -56,6 +71,7 @@ export class IssueListComponent {
 
   private readonly listId = createFieldId('issues');
   protected readonly openIndex = signal<number | null>(null);
+  protected readonly filter = signal<IssueFilter>('all');
   protected readonly fullPanelOpen = signal(false);
   protected readonly fullBusy = signal(false);
   protected readonly fullRequestToken = signal(0);
@@ -72,6 +88,7 @@ export class IssueListComponent {
       }
       this.lastIssues = issues;
       this.openIndex.set(null);
+      this.filter.set('all');
       this.fullPanelOpen.set(false);
       this.fullBusy.set(false);
       // A stale token would make a freshly created full panel auto-request as
@@ -81,6 +98,32 @@ export class IssueListComponent {
   }
 
   protected readonly sortedIssues = computed(() => sortIssues(this.issues()));
+
+  protected readonly visibleIssues = computed(() => {
+    const current = this.filter();
+    if (current === 'all') {
+      return this.sortedIssues();
+    }
+    return this.sortedIssues().filter((issue) => issueKind(issue) === current);
+  });
+
+  /**
+   * Filter labels use the canonical `issue_counts` sent by the backend, so the
+   * total can never disagree with the summary or the issue list.
+   */
+  protected readonly filterOptions = computed<readonly IssueFilterOption[]>(() => {
+    const issues = this.sortedIssues();
+    const counts = this.issueCounts();
+    const derivedErrors = issues.filter((issue) => issueKind(issue) === 'error').length;
+    const total = countOr(counts?.total, issues.length);
+    const errors = countOr(counts?.errors, derivedErrors);
+    const recommendations = countOr(counts?.recommendations, Math.max(0, total - errors));
+    return [
+      { id: 'all', label: `Todos (${total})` },
+      { id: 'error', label: `Erros (${errors})` },
+      { id: 'recommendation', label: `Recomendações (${recommendations})` },
+    ];
+  });
 
   protected readonly hasAdvplIssue = computed(
     () =>
@@ -96,6 +139,26 @@ export class IssueListComponent {
 
   protected toggle(index: number): void {
     this.openIndex.update((current) => (current === index ? null : index));
+  }
+
+  protected setFilter(filter: IssueFilter): void {
+    if (this.filter() === filter) {
+      return;
+    }
+    this.filter.set(filter);
+    this.openIndex.set(null);
+  }
+
+  protected isFilterActive(filter: IssueFilter): boolean {
+    return this.filter() === filter;
+  }
+
+  protected issueState(issue: AnalysisIssue) {
+    return issueStateBadge(issue);
+  }
+
+  protected issueTrack(issue: AnalysisIssue, index: number): string {
+    return issueTrackId(issue, index);
   }
 
   protected canCorrect(): boolean {
@@ -155,4 +218,10 @@ export class IssueListComponent {
   protected forwardDecision(correction: Correction): void {
     this.decided.emit(correction);
   }
+}
+
+function countOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : fallback;
 }

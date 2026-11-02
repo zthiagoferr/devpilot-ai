@@ -297,7 +297,14 @@ _NON_VARIABLE_PREFIXES = frozenset(":&.>")
 
 
 class AdvplValidator:
-    """Perform static structural checks on ADVPL source."""
+    """Perform static structural checks on ADVPL source.
+
+    ``validate_local`` runs checks whose result depends only on the text of a
+    syntactic block. ``validate_global`` runs whole-file checks, including every
+    structural cause (unbalanced blocks/delimiters/preprocessor). The chunked
+    pipeline relies on this split so a chunk boundary can never fabricate an
+    ``unclosed_block`` or ``unbalanced_*`` finding.
+    """
 
     language = "advpl"
     coverage = COVERAGE
@@ -309,6 +316,22 @@ class AdvplValidator:
     ) -> ValidationResult:
         """Return heuristic findings for ``source``."""
         context = context or ValidationContext()
+        local_issues = self.validate_local(source, context)
+        global_result = self.validate_global(source, context)
+        issues = _merge_issues(local_issues, global_result.issues)
+        return _build_result(
+            issues,
+            context,
+            metadata=dict(global_result.metadata),
+        )
+
+    def validate_local(
+        self,
+        source: str,
+        context: ValidationContext | None = None,
+    ) -> list[LanguageIssue]:
+        """Return findings that are safe for one independent source block."""
+        context = context or ValidationContext()
         text = source[1:] if source.startswith("\ufeff") else source
 
         code_mask, unterminated = _mask_source(text, mask_strings=True)
@@ -316,7 +339,6 @@ class AdvplValidator:
         structural_mask = _blank_preprocessor_lines(code_mask)
 
         issues: list[LanguageIssue] = []
-
         for line, column in unterminated:
             issues.append(
                 _issue(
@@ -329,11 +351,6 @@ class AdvplValidator:
                 )
             )
 
-        issues.extend(_check_blocks(structural_mask, text, context))
-        issues.extend(_check_delimiters(structural_mask, text, context))
-        issues.extend(_check_functions(structural_mask, text, context))
-        issues.extend(_check_conventions(structural_mask, text, context))
-        issues.extend(_check_preprocessor(comment_mask, context))
         issues.extend(_check_deprecated_apis(structural_mask, text, context))
         issues.extend(_check_obsolete_includes(comment_mask, context))
         issues.extend(_check_include_case(comment_mask, context))
@@ -348,16 +365,45 @@ class AdvplValidator:
             )
         )
         issues.extend(_check_naming_convention(comment_mask, text, context))
-        issues.extend(
-            _check_undeclared_variables(
-                structural_mask,
-                comment_mask,
-                text,
-                context,
-            )
-        )
+        return _sorted_issues(issues)
 
-        issue_tuple = tuple(issues)
+    def validate_global(
+        self,
+        source: str,
+        context: ValidationContext | None = None,
+    ) -> ValidationResult:
+        """Return whole-file (structural and cross-block) findings."""
+        context = context or ValidationContext()
+        text = source[1:] if source.startswith("\ufeff") else source
+
+        code_mask, _unterminated = _mask_source(text, mask_strings=True)
+        comment_mask, _ = _mask_source(text, mask_strings=False)
+        structural_mask = _blank_preprocessor_lines(code_mask)
+
+        issues: list[LanguageIssue] = []
+        issues.extend(_check_blocks(structural_mask, text, context))
+        issues.extend(_check_delimiters(structural_mask, text, context))
+        issues.extend(_check_functions(structural_mask, text, context))
+        issues.extend(_check_conventions(structural_mask, text, context))
+        issues.extend(_check_preprocessor(comment_mask, context))
+
+        checks_disabled: list[str] = []
+        disabled_reason = _undeclared_check_disabled_reason(
+            structural_mask,
+            comment_mask,
+        )
+        if disabled_reason is None:
+            issues.extend(
+                _check_undeclared_variables(
+                    structural_mask,
+                    comment_mask,
+                    text,
+                    context,
+                )
+            )
+        else:
+            checks_disabled.append(disabled_reason)
+
         metadata = {
             "validator": {
                 "name": "advpl_heuristic",
@@ -367,20 +413,9 @@ class AdvplValidator:
             },
             "coverage": dict(COVERAGE),
         }
-        return ValidationResult(
-            language=self.language,
-            detection=Detection(
-                language="advpl",
-                source="extension",
-                confidence=0.90,
-                reason="advpl_validator",
-                candidates=(("advpl", 0.90),),
-            ),
-            issues=issue_tuple,
-            score=compute_score(issue_tuple),
-            summary=_summary(issue_tuple),
-            metadata=metadata,
-        )
+        if checks_disabled:
+            metadata["checks_disabled"] = checks_disabled
+        return _build_result(_sorted_issues(issues), context, metadata=metadata)
 
 
 def _issue(
@@ -409,6 +444,53 @@ def _summary(issues: tuple[LanguageIssue, ...]) -> str:
     if not issues:
         return "No structural issues were found in the ADVPL source."
     return f"Structural analysis reported {len(issues)} issue(s)."
+
+
+def _sorted_issues(issues: list[LanguageIssue]) -> list[LanguageIssue]:
+    return sorted(issues, key=lambda item: (item.line or 0, item.column or 0))
+
+
+def _merge_issues(
+    local: list[LanguageIssue],
+    global_issues: tuple[LanguageIssue, ...],
+) -> list[LanguageIssue]:
+    """Merge local and global findings without duplicating one occurrence."""
+    merged: dict[tuple[object, ...], LanguageIssue] = {}
+    for issue in (*local, *global_issues):
+        key = (
+            issue.cause,
+            issue.line,
+            issue.column,
+            issue.message,
+            issue.severity,
+        )
+        merged.setdefault(key, issue)
+    return _sorted_issues(list(merged.values()))
+
+
+def _build_result(
+    issues: list[LanguageIssue],
+    context: ValidationContext,
+    *,
+    metadata: dict | None = None,
+) -> ValidationResult:
+    issue_tuple = tuple(_sorted_issues(issues))
+    result_metadata = dict(metadata or {})
+    result_metadata.setdefault("coverage", dict(COVERAGE))
+    return ValidationResult(
+        language="advpl",
+        detection=Detection(
+            language="advpl",
+            source="extension",
+            confidence=0.90,
+            reason="advpl_validator",
+            candidates=(("advpl", 0.90),),
+        ),
+        issues=issue_tuple,
+        score=compute_score(issue_tuple),
+        summary=_summary(issue_tuple),
+        metadata=result_metadata,
+    )
 
 
 def _check_blocks(
@@ -1086,6 +1168,30 @@ def _check_naming_convention(
                 )
             )
     return issues
+
+
+def _undeclared_check_disabled_reason(
+    masked: str,
+    include_probe: str,
+) -> str | None:
+    """Return why the undeclared-variable check is disabled, if it is.
+
+    The reason is exposed through ``metadata["checks_disabled"]`` so the
+    analysis completeness can report a *partial* evaluation instead of silently
+    pretending the check ran.
+    """
+    if _INCLUDE_RE.search(include_probe):
+        return (
+            "undeclared_variables skipped because the file has #Include "
+            "(the include may declare the identifier)"
+        )
+    explicit, _declared = _declared_variables(masked)
+    if not explicit:
+        return (
+            "undeclared_variables skipped because no explicit declaration was "
+            "found in the file"
+        )
+    return None
 
 
 def _check_undeclared_variables(

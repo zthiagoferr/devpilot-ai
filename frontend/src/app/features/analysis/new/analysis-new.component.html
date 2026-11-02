@@ -9,7 +9,7 @@
 
   <div class="grid items-start gap-6">
     <div class="flex min-w-0 flex-col gap-6">
-      <app-card padding="lg">
+      <app-card class="analysis-source-card" padding="lg">
         <app-tabs [tabs]="tabs" [(activeId)]="activeTab" ariaLabel="Método de análise">
           @if (activeTab() === 'paste') {
             <form
@@ -42,7 +42,7 @@
                 label="Código-fonte"
                 placeholder="Cole aqui o arquivo que deve ser analisado (Python, ADVPL, HTML5, CSS3 ou JavaScript)."
                 [hint]="languageHint()"
-                [rows]="14"
+                [rows]="7"
                 [required]="true"
                 [error]="sourceCodeError()"
                 [value]="sourceCode()"
@@ -90,13 +90,10 @@
             <div class="flex min-w-0 flex-1 flex-col gap-3">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-heading font-semibold text-text">Resultado da análise</h2>
-                @if (resultIssues().length === 0) {
+                @if (resultIssueCount() === 0) {
                   <app-badge tone="success">Nenhum problema</app-badge>
                 } @else {
-                  <app-badge tone="warning">
-                    {{ resultIssues().length }}
-                    {{ resultIssues().length === 1 ? 'problema' : 'problemas' }}
-                  </app-badge>
+                  <app-badge tone="warning">{{ issueCountLabel() }}</app-badge>
                 }
                 @if (resultLanguageLabel(); as languageName) {
                   <app-badge tone="info">{{ languageName }}</app-badge>
@@ -108,6 +105,13 @@
 
               @if (scoreStatusNotice(); as notice) {
                 <app-inline-status [tone]="scoreStatusTone()" [message]="notice" />
+              }
+
+              @if (completeness(); as notice) {
+                <app-inline-status
+                  [tone]="notice.status === 'incomplete' ? 'error' : 'warning'"
+                  [message]="notice.message"
+                />
               }
 
               @if (resultSummary(); as summary) {
@@ -135,6 +139,7 @@
             <div class="mt-6">
               <app-issue-list
                 [issues]="resultIssues()"
+                [issueCounts]="resultIssueCounts()"
                 [source]="analysis.source_code"
                 [language]="analysis.result?.language ?? null"
                 [analysisId]="authenticated() ? analysis.id : null"

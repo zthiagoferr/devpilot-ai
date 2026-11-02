@@ -97,6 +97,12 @@ async def test_language_code_agent_contract(
         "analysis_kind",
         "code",
         "rule_id",
+        "id",
+        "kind",
+        "state",
+        "provenance",
+        "occurrence",
+        "fingerprint_version",
     }
     assert issue["language"] == language
     assert issue["file"] == path

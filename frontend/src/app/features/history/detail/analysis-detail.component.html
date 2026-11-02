@@ -76,6 +76,13 @@
                 </a>
               </p>
             }
+
+            @if (completeness(); as notice) {
+              <app-inline-status
+                [tone]="notice.status === 'incomplete' ? 'error' : 'warning'"
+                [message]="notice.message"
+              />
+            }
           </div>
         </header>
 
@@ -107,13 +114,10 @@
           <div class="flex flex-col gap-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="text-heading font-semibold text-text">Problemas</h2>
-              @if (issues().length === 0) {
+              @if (issueCount() === 0) {
                 <app-badge tone="success">Nenhum problema</app-badge>
               } @else {
-                <app-badge tone="warning">
-                  {{ issues().length }}
-                  {{ issues().length === 1 ? 'problema' : 'problemas' }}
-                </app-badge>
+                <app-badge tone="warning">{{ issueCountLabel() }}</app-badge>
               }
             </div>
 
@@ -125,6 +129,7 @@
             } @else {
               <app-issue-list
                 [issues]="issues()"
+                [issueCounts]="issueCounts()"
                 [source]="item.source_code"
                 [language]="analyzedLanguage()"
                 [analysisId]="isAuthenticated() ? item.id : null"

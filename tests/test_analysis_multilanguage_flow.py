@@ -166,22 +166,22 @@ def test_agents_code_enriches_the_python_syntax_issue() -> None:
 
     assert response.status_code == 200, response.text
     data = response.json()
-    assert data["agent"] == "code_agent"
+    assert data["agent"] == "language_agent"
     assert data["language"] == "python"
-    assert data["score"] == 0
-    # The Python flow predates structural coverage; it keeps the historical
-    # "evaluated" default until Phase B wires the PythonValidator.
+    # The Python validator grades issues (critical = 50) instead of the legacy
+    # binary 0/100 contract of ``CodeAgent``.
+    assert data["score"] == 50
     assert data["score_status"] == "evaluated"
+    assert data["coverage"]["checks"]
 
-    # The legacy fields keep their exact values; the additive fields explain
-    # the cause and the precise location without changing the historical ones.
     issue = data["issues"][0]
     assert issue["severity"] == "critical"
-    assert issue["message"] == "expected ':'"
+    assert issue["message"] == "Python syntax error: expected ':'"
     assert issue["line"] == 1
     assert issue["cause"] == "python_syntax"
     assert issue["column"] == 25
-    assert issue["rule_id"] == "python_syntax_error"
+    assert issue["rule_id"] == "PY-PYTHON_SYNTAX"
+    assert issue["kind"] == "error"
 
 
 def test_create_analysis_with_repository_context_adds_relations_only(
@@ -270,6 +270,8 @@ def test_create_analysis_multilanguage_full_analysis_uses_the_report_agent(
     assert result["language_source"] == "extension"
     assert result["score"] == 50
     assert result["issues"]
+    assert result["total_issues"] == len(result["issues"])
+    assert result["issue_counts"]["total"] == result["total_issues"]
     assert result["score_status"] == "evaluated"
     assert result["coverage"]["css"]["checks"]
     assert result["report"]["agent"] == "language_report_agent"

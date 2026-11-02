@@ -12,10 +12,13 @@ from app.schemas.correction import (
 )
 from app.services.correction_errors import CorrectionInvalidResponseError
 from app.services.correction_prompt import (
+    BLOCK_END,
+    BLOCK_START,
     FULL_SYSTEM_PROMPT,
     SOURCE_END,
     SOURCE_START,
     SYSTEM_PROMPT,
+    build_block_prompt,
     build_full_prompt,
     build_prompt,
     parse_response,
@@ -222,3 +225,47 @@ def test_build_full_prompt_marks_missing_optional_values() -> None:
     assert "file: not provided" in prompt
     assert "protheus_version: not provided" in prompt
     assert "repository_context: not provided" in prompt
+
+
+# ------------------------------------------------------- Fase 4: blocos
+def test_build_block_prompt_contains_only_the_block_and_requires_it() -> None:
+    prompt = build_block_prompt(
+        block_code="def broken(:\n    pass\n",
+        block_start_line=10,
+        block_end_line=11,
+        language="python",
+        file="app/main.py",
+        issues=[
+            CorrectionIssueRef(
+                message="Python syntax error: expected ':'",
+                severity="critical",
+                line=10,
+            )
+        ],
+    )
+
+    assert prompt.count(BLOCK_START) == 1
+    assert prompt.count(BLOCK_END) == 1
+    assert "block: lines 10-11" in prompt
+    assert "corrected_block" in prompt.lower()
+    assert "source_code" not in prompt
+    assert "def broken(:" in prompt
+
+
+def test_parse_response_accepts_corrected_block() -> None:
+    payload = parse_response(
+        json.dumps({"corrected_block": "x = 2\n", "explanation": "Done."}),
+        max_bytes=1_000,
+    )
+
+    assert payload.corrected_block == "x = 2\n"
+    assert payload.corrected_code is None
+
+
+def test_parse_response_accepts_corrected_code_for_a_block() -> None:
+    payload = parse_response(
+        json.dumps({"corrected_code": "x = 2\n", "explanation": "Done."}),
+        max_bytes=1_000,
+    )
+
+    assert payload.corrected_code == "x = 2\n"

@@ -435,6 +435,9 @@ def test_undeclared_variable_is_skipped_when_includes_may_declare_it() -> None:
 
     assert "undeclared_variable" not in causes(result)
     assert result.issues == ()
+    disabled = result.metadata["checks_disabled"]
+    assert len(disabled) == 1
+    assert disabled[0].startswith("undeclared_variables skipped because the file has #Include")
 
 
 def test_undeclared_variable_ignores_params_defaults_calls_and_catch() -> None:

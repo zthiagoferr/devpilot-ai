@@ -79,6 +79,45 @@
   min-width: 0;
 }
 
+.issue-list__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-end: 16px;
+}
+
+.issue-list__filter {
+  min-height: 32px;
+  padding-inline: 10px;
+  border: 1px solid #262626;
+  border-radius: 9999px;
+  background-color: transparent;
+  color: #a3a3a3;
+  font-size: var(--text-caption);
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast, 150ms) var(--ease-ui),
+    border-color var(--duration-fast, 150ms) var(--ease-ui);
+}
+
+.issue-list__filter:hover {
+  border-color: #404040;
+  color: #fafafa;
+}
+
+.issue-list__filter:focus-visible {
+  outline: 2px solid #fafafa;
+  outline-offset: 2px;
+}
+
+.issue-list__filter.is-active {
+  border-color: #8a8a8a;
+  background-color: #1f1f1f;
+  color: #fafafa;
+}
+
 .issue-list__bulk {
   display: flex;
   flex-wrap: wrap;

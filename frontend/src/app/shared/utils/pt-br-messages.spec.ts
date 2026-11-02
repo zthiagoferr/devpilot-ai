@@ -24,6 +24,27 @@ describe('analysisSummaryPtBr', () => {
     ).toBe('Análise concluída com score geral de 90/100 e 2 problemas encontrados.');
   });
 
+  it('uses the canonical context count instead of the legacy summary count', () => {
+    const message = analysisSummaryPtBr({
+      summary: 'Analysis completed with an overall score of 90/100 and 7 issue(s) found.',
+      score: 90,
+      issueCount: 2,
+    });
+
+    expect(message).toBe('Análise concluída com score geral de 90/100 e 2 problemas encontrados.');
+    expect(message).not.toContain('7 problemas');
+  });
+
+  it('does not invent a count when the context has none', () => {
+    const message = analysisSummaryPtBr({
+      summary: 'Structural analysis reported 4 issue(s).',
+      score: 60,
+    });
+
+    expect(message).toBe('A análise estrutural encontrou problemas.');
+    expect(message).not.toContain('4 problemas');
+  });
+
   it('translates the "no issues" structural summaries', () => {
     expect(
       analysisSummaryPtBr({

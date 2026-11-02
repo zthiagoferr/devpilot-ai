@@ -408,6 +408,119 @@ def test_existing_checks_are_preserved_with_value_checks() -> None:
 def test_coverage_metadata_declares_value_checks() -> None:
     coverage = validate(".a { color: red; }\n").metadata["coverage"]
 
-    for check in ("property_names", "value_types", "colors", "units"):
+    for check in (
+        "property_names",
+        "value_types",
+        "colors",
+        "units",
+        "custom_properties",
+        "keyframes",
+        "media_queries",
+    ):
         assert check in coverage["checks"]
     assert coverage["limitations"]
+
+
+def test_alignment_keywords_are_validated() -> None:
+    invalid = validate(".a { align-items: middle; }\n")
+    assert [
+        (issue.line, issue.cause)
+        for issue in invalid.issues
+        if issue.cause == "invalid_value"
+    ] == [(1, "invalid_value")]
+
+    valid = validate(
+        ".a { align-items: center; justify-content: space-between; "
+        "vertical-align: middle; }\n"
+    )
+    assert not [issue for issue in valid.issues if issue.cause == "invalid_value"]
+
+
+def test_undefined_custom_property_is_high() -> None:
+    result = validate(".a {\n  color: var(--missing);\n}\n")
+    undefined = [
+        issue for issue in result.issues if issue.cause == "undefined_variable"
+    ]
+
+    assert len(undefined) == 1
+    assert undefined[0].severity == "high"
+    assert undefined[0].line == 2
+
+
+def test_defined_custom_property_is_silent() -> None:
+    result = validate(
+        ":root { --brand: #112233; }\n.a { color: var(--brand); }\n"
+    )
+    assert "undefined_variable" not in causes(result)
+
+
+def test_unknown_animation_name_is_medium() -> None:
+    result = validate(".a { animation: spin 1s linear; }\n")
+    undefined = [
+        issue for issue in result.issues if issue.cause == "undefined_keyframes"
+    ]
+
+    assert len(undefined) == 1
+    assert undefined[0].severity == "medium"
+
+
+def test_declared_keyframes_and_complete_frames_are_silent() -> None:
+    result = validate(
+        ".a { animation: fade 1s linear; }\n"
+        "@keyframes fade {\n  from { opacity: 0; }\n  to { opacity: 1; }\n}\n"
+    )
+    assert "undefined_keyframes" not in causes(result)
+    assert "incomplete_keyframes" not in causes(result)
+
+
+def test_incomplete_keyframes_is_medium() -> None:
+    result = validate("@keyframes fade {\n  from { opacity: 0; }\n}\n")
+    incomplete = [
+        issue for issue in result.issues if issue.cause == "incomplete_keyframes"
+    ]
+
+    assert len(incomplete) == 1
+    assert incomplete[0].severity == "medium"
+    assert incomplete[0].line == 1
+
+
+def test_invalid_media_feature_is_medium() -> None:
+    result = validate("@media (max-widht: 600px) { .a { color: red; } }\n")
+    media = [
+        issue for issue in result.issues if issue.cause == "invalid_media_query"
+    ]
+
+    assert len(media) == 1
+    assert media[0].severity == "medium"
+
+
+def test_valid_media_queries_are_silent() -> None:
+    result = validate(
+        "@media (max-width: 600px) { .a { color: red; } }\n"
+        "@media (prefers-color-scheme: dark) { .a { color: white; } }\n"
+    )
+    assert "invalid_media_query" not in causes(result)
+    assert "invalid_unit" not in causes(result)
+
+
+def test_media_length_without_unit_is_medium() -> None:
+    result = validate("@media (max-width: 600) { .a { color: red; } }\n")
+    units = [issue for issue in result.issues if issue.cause == "invalid_unit"]
+
+    assert len(units) == 1
+    assert units[0].severity == "medium"
+    assert units[0].line == 1
+
+
+def test_float_on_flex_container_is_a_conflict() -> None:
+    result = validate(".a {\n  display: flex;\n  float: left;\n}\n")
+    conflicts = [
+        issue for issue in result.issues if issue.cause == "conflicting_layout"
+    ]
+
+    assert len(conflicts) == 1
+    assert conflicts[0].severity == "medium"
+    assert conflicts[0].line == 3
+
+    clean = validate(".a {\n  display: flex;\n  align-items: center;\n}\n")
+    assert "conflicting_layout" not in causes(clean)

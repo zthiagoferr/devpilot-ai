@@ -57,6 +57,11 @@ class DocsAgent(BaseAgent):
                         "without docstrings."
                     ),
                     "line": None,
+                    "cause": "missing_docstrings",
+                    "rule_id": "DOC-MISSING_DOCSTRINGS",
+                    # Documentation coverage is advisory and never part of the
+                    # code-quality score.
+                    "kind": "recommendation",
                 }
             )
 

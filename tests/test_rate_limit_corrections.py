@@ -26,6 +26,14 @@ def _build_app(settings, limiter: InMemoryRateLimiter | None = None) -> FastAPI:
     async def corrections_batch() -> dict[str, bool]:
         return {"ok": True}
 
+    @app.post("/corrections/full/jobs")
+    async def corrections_job() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.post("/corrections/full/jobs/{job_id}/advance")
+    async def corrections_job_advance(job_id: str) -> dict[str, bool]:
+        return {"ok": True}
+
     @app.post("/analyses")
     async def analyses() -> dict[str, bool]:
         return {"ok": True}
@@ -99,6 +107,24 @@ def test_batch_route_uses_the_correction_quota_and_returns_429() -> None:
     response = client.post("/corrections/batch")
     assert response.status_code == 429
     assert int(response.headers["retry-after"]) >= 1
+
+
+def test_job_creation_and_advance_consume_the_correction_quota() -> None:
+    settings = SimpleNamespace(
+        correction_rate_limit_requests=1,
+        correction_rate_limit_window_seconds=60.0,
+        rate_limit_requests=100,
+        rate_limit_window_seconds=60.0,
+        trust_proxy_headers=False,
+    )
+    client = TestClient(_build_app(settings))
+
+    assert client.post("/corrections/full/jobs").status_code == 200
+    # Each advance is one engine iteration and one throttled request.
+    assert (
+        client.post("/corrections/full/jobs/abc/advance").status_code == 200
+    )
+    assert client.post("/corrections/full/jobs/abc/advance").status_code == 429
 
 
 def test_correction_and_batch_reuse_the_same_configured_limit() -> None:

@@ -76,6 +76,11 @@ class RepositoryFileResponse(BaseModel):
     confidence: float | None = None
 
 
+class RepositorySkippedFileResponse(BaseModel):
+    path: str
+    reason: str
+
+
 class RepositoryLoadResponse(BaseModel):
     files: list[RepositoryFileResponse]
     truncated: bool = False
@@ -83,6 +88,11 @@ class RepositoryLoadResponse(BaseModel):
     tree_complete: bool = False
     relations: dict[str, Any] | None = None
     protheus: dict[str, Any] | None = None
+    # Additive: eligible files omitted by a size/budget/availability limit and
+    # the derived completeness of the load. Nothing is skipped silently.
+    skipped: list[RepositorySkippedFileResponse] = Field(default_factory=list)
+    skipped_count: int = 0
+    completeness: str = "complete"
     message: str | None = Field(
         default=None,
         description=(
@@ -145,7 +155,8 @@ async def load_repository(
 
     * ``200`` with ``files`` non-empty: the analyzable sources, and
       ``truncated`` when a size/file-count limit or the total time budget cut
-      the load short.
+      the load short. ``skipped`` records every omitted eligible file with its
+      reason and ``completeness`` summarizes the coverage.
     * ``200`` with ``files: []``, ``truncated: false`` and ``message`` set: the
       repository is valid but has no eligible source file. An empty repository
       is intentionally **not** a 404.
@@ -268,6 +279,12 @@ async def load_repository(
         tree_complete=result.tree_complete,
         relations=relations,
         protheus=protheus,
+        skipped=[
+            RepositorySkippedFileResponse(path=item.path, reason=item.reason)
+            for item in result.skipped
+        ],
+        skipped_count=result.skipped_count,
+        completeness=result.completeness,
         message=(
             None
             if files

@@ -708,3 +708,262 @@ app-modal .modal__body :is(input,textarea,select):focus-visible { box-shadow:0 0
 @keyframes dp-v9-dialog-enter { from{ opacity:0;transform:translateY(20px) scale(.975);filter:blur(4px)}to{opacity:1;transform:none;filter:none} }
 @keyframes dp-v9-dialog-light {from{ transform:translate(-5%,-3%) }to{ transform:translate(6%,5%) }}
 @media(prefers-reduced-motion:reduce) { app-modal .modal[open] .modal__panel,app-modal .modal__panel::before{animation:none!important} app-modal .modal__close{transition:none!important} }
+
+/* ==========================================================
+   V14 — Somente o formulário de NOVA ANÁLISE, sem efeito 3D.
+   Os cards de resultados e das outras telas mantêm seus efeitos.
+   ========================================================== */
+app-shell app-analysis-new app-card.analysis-source-card,
+app-shell app-analysis-new app-card.analysis-source-card:hover {
+  transform: none !important;
+  translate: none !important;
+  rotate: none !important;
+  filter: none !important;
+  animation: none !important;
+  transform-style: flat !important;
+  transition: border-color .25s ease, box-shadow .25s ease !important;
+}
+/* Retira o reflexo que seguia o cursor apenas neste card. */
+app-shell app-analysis-new app-card.analysis-source-card::before {
+  display: none !important;
+}
+app-shell app-analysis-new app-card.analysis-source-card::after,
+app-shell app-analysis-new app-card.analysis-source-card:hover::after {
+  border-color: rgba(255,255,255,.20) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06) !important;
+}
+/* Área de código compacta, mas ainda redimensionável manualmente. */
+app-shell app-analysis-new app-card.analysis-source-card textarea.field-control--code {
+  height: 166px !important;
+  min-height: 142px !important;
+  max-height: none !important;
+  resize: vertical !important;
+}
+@media (max-width: 640px) {
+  app-shell app-analysis-new app-card.analysis-source-card textarea.field-control--code {
+    height: 150px !important;
+    min-height: 130px !important;
+  }
+}
+
+
+/* V15 - Campo Código-fonte mais compacto */
+app-shell app-analysis-new app-card.analysis-source-card textarea.field-control--code {
+    height: 104px !important;
+    min-height: 92px !important;
+    resize: vertical !important;
+}
+
+@media (max-width: 640px) {
+    app-shell app-analysis-new app-card.analysis-source-card textarea.field-control--code {
+        height: 96px !important;
+        min-height: 88px !important;
+    }
+}
+
+
+/* V16 - Formulario de analise compacto */
+app-shell app-analysis-new app-card.analysis-source-card {
+    display: block !important;
+    width: 100% !important;
+    max-width: 880px !important;
+    margin-inline: auto !important;
+    transform: none !important;
+    animation: none !important;
+}
+
+app-shell app-analysis-new app-card.analysis-source-card > section {
+    border-radius: 20px !important;
+    padding: 24px !important;
+}
+
+app-shell app-analysis-new app-card.analysis-source-card::after {
+    border-radius: 20px !important;
+}
+
+app-shell app-analysis-new app-card.analysis-source-card textarea.field-control--code {
+    height: 104px !important;
+    min-height: 88px !important;
+    resize: vertical !important;
+}
+
+@media (max-width: 640px) {
+    app-shell app-analysis-new app-card.analysis-source-card {
+        max-width: 100% !important;
+    }
+
+    app-shell app-analysis-new app-card.analysis-source-card > section {
+        padding: 16px !important;
+        border-radius: 16px !important;
+    }
+
+    app-shell app-analysis-new app-card.analysis-source-card textarea.field-control--code {
+        height: 96px !important;
+    }
+}
+/* FIM V16 */
+
+/* DEVPILOT DOCS TYPOGRAPHY V17 - START */
+/* Global, but strictly scoped: Angular [innerHTML] does not inherit component-scoped selectors. */
+app-documentation .docs-markdown {
+  font-family: 'Inter Variable', Inter, system-ui, sans-serif;
+  font-size: 15.5px;
+  line-height: 1.82;
+  font-weight: 400;
+  letter-spacing: .004em;
+  color: #cecece;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+app-documentation .docs-markdown > :first-child { margin-top: 0 !important; }
+app-documentation .docs-markdown > :last-child { margin-bottom: 0 !important; }
+app-documentation .docs-markdown :is(h1,h2,h3,h4,h5,h6) {
+  display: block;
+  max-width: 100%;
+  color: #fff;
+  font-family: 'Inter Variable', Inter, system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -.028em;
+  line-height: 1.28;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+}
+app-documentation .docs-markdown h1 {
+  font-size: clamp(27px, 3vw, 36px);
+  margin: 7px 0 19px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid #333;
+}
+app-documentation .docs-markdown h2 {
+  font-size: clamp(21px, 2.25vw, 27px);
+  margin: 40px 0 16px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid #282828;
+}
+app-documentation .docs-markdown h3 { font-size: 19px; margin: 28px 0 12px; }
+app-documentation .docs-markdown :is(h4,h5,h6) { font-size: 16px; margin: 23px 0 10px; }
+app-documentation .docs-markdown p { margin: 13px 0 18px; color: #d0d0d0; }
+app-documentation .docs-markdown strong { color: #f8f8f8; font-weight: 675; }
+app-documentation .docs-markdown em { color: #e0e0e0; }
+app-documentation .docs-markdown :is(ul,ol) {
+  margin: 12px 0 22px;
+  padding-left: clamp(22px, 3vw, 32px);
+  list-style-position: outside;
+}
+app-documentation .docs-markdown ul { list-style-type: disc; }
+app-documentation .docs-markdown ol { list-style-type: decimal; }
+app-documentation .docs-markdown li {
+  margin: 7px 0;
+  padding-left: 4px;
+  color: #d2d2d2;
+  line-height: 1.73;
+}
+app-documentation .docs-markdown li::marker { color: #969696; font-weight: 650; }
+app-documentation .docs-markdown :is(li ul,li ol) { margin: 7px 0 12px; }
+app-documentation .docs-markdown a {
+  color: #fafafa;
+  text-decoration: underline;
+  text-decoration-color: #858585;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
+  transition: text-decoration-color .18s, color .18s;
+}
+app-documentation .docs-markdown a:hover { color: white; text-decoration-color: white; }
+app-documentation .docs-markdown a:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+app-documentation .docs-markdown :not(pre) > code {
+  display: inline;
+  max-width: 100%;
+  padding: .15em .38em;
+  border: 1px solid #363636;
+  border-radius: 5px;
+  background: #202020;
+  color: #f0f0f0;
+  font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+  font-size: .87em;
+  line-height: 1.55;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  overflow-wrap: anywhere;
+}
+app-documentation .docs-markdown pre {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 20px 22px;
+  margin: 20px 0 27px;
+  border: 1px solid #3a3a3a;
+  border-radius: 13px;
+  background: #050505;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.055);
+  white-space: pre;
+  tab-size: 2;
+  scrollbar-width: thin;
+}
+app-documentation .docs-markdown pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #e5e5e5;
+  font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.74;
+  white-space: inherit;
+}
+app-documentation .docs-markdown blockquote {
+  margin: 24px 0;
+  padding: 16px 20px;
+  border-left: 3px solid #cfcfcf;
+  border-radius: 0 10px 10px 0;
+  background: #1a1a1a;
+  color: #ddd;
+}
+app-documentation .docs-markdown blockquote p { margin: 0; }
+app-documentation .docs-markdown table {
+  display: block;
+  max-width: 100%;
+  width: max-content;
+  overflow-x: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 21px 0 28px;
+  border: 1px solid #393939;
+  border-radius: 10px;
+  background: #101010;
+  font-size: 14px;
+  line-height: 1.55;
+}
+app-documentation .docs-markdown :is(th,td) {
+  min-width: 120px;
+  padding: 12px 15px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #303030;
+  border-right: 1px solid #303030;
+  white-space: normal;
+}
+app-documentation .docs-markdown th { color: #fff; background: #242424; font-weight: 680; }
+app-documentation .docs-markdown tr:last-child td { border-bottom: 0; }
+app-documentation .docs-markdown :is(th,td):last-child { border-right: 0; }
+app-documentation .docs-markdown hr { margin: 32px 0; border: 0; border-top: 1px solid #393939; }
+app-documentation .docs-markdown img {
+  display: inline-block;
+  max-width: min(100%, 640px);
+  height: auto;
+  vertical-align: middle;
+  object-fit: contain;
+  border-radius: 5px;
+}
+/* README badges are inline, not full-width illustrations. */
+app-documentation .docs-markdown p > a > img { max-height: 28px; margin: 0 5px 5px 0; }
+app-documentation .docs-markdown :is(pre,blockquote,table) + :is(h2,h3) { margin-top: 34px; }
+@media (max-width: 640px) {
+  app-documentation .docs-markdown { font-size: 14.5px; line-height: 1.74; }
+  app-documentation .docs-markdown pre { padding: 14px; }
+  app-documentation .docs-markdown pre code { font-size: 12px; }
+  app-documentation .docs-markdown h2 { margin-top: 30px; }
+  app-documentation .docs-markdown table { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  app-documentation .docs-markdown a { transition: none; }
+}
+/* DEVPILOT DOCS TYPOGRAPHY V17 - END */

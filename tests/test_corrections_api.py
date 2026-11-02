@@ -505,7 +505,7 @@ def test_create_rejects_an_invalid_mode(correction_client) -> None:
     assert response.status_code == 422
 
 
-def test_create_full_correction_rejects_too_many_issues(correction_client) -> None:
+def test_create_full_correction_accepts_more_than_the_old_limit(correction_client) -> None:
     client, analysis_id, _app = correction_client
 
     response = client.post(
@@ -521,8 +521,16 @@ def test_create_full_correction_rejects_too_many_issues(correction_client) -> No
         ),
     )
 
-    assert response.status_code == 422
-    assert "Too many issues" in response.json()["detail"]
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert data["issue_ref"] == "full:11"
+    assert data["post_validation"]["final_status"] in {
+        "complete",
+        "partial",
+        "blocked",
+        "failed",
+    }
+    assert data["post_validation"]["iterations"]
 
 
 def test_create_full_correction_without_targets_is_422(correction_client) -> None:

@@ -1,4 +1,4 @@
-import { AnalysisIssue } from '../../../core/api/api.types';
+import { AnalysisIssue, IssueKind, IssueState } from '../../../core/api/api.types';
 import { BadgeTone } from '../badge/badge.component';
 
 import { languageLabel } from '../language-select/language-options';
@@ -18,6 +18,24 @@ const SEVERITY_LABELS: Readonly<Record<string, string>> = {
   warning: 'Média',
   low: 'Baixa',
   info: 'Informativa',
+};
+
+const STATE_LABELS: Readonly<Record<IssueState, string>> = {
+  detected: 'Detectado',
+  corrected: 'Corrigido',
+  not_corrected: 'Não corrigido',
+  not_verifiable: 'Não verificável',
+  false_positive: 'Falso positivo',
+  regressed: 'Regrediu',
+};
+
+const STATE_TONES: Readonly<Record<IssueState, BadgeTone>> = {
+  detected: 'neutral',
+  corrected: 'success',
+  not_corrected: 'warning',
+  not_verifiable: 'info',
+  false_positive: 'info',
+  regressed: 'danger',
 };
 
 const SEVERITY_RANK: Readonly<Record<string, number>> = {
@@ -128,6 +146,43 @@ export function severityRank(issue: AnalysisIssue): number {
 export function severityLabel(issue: AnalysisIssue): string {
   const severity = (issue.severity ?? '').trim().toLowerCase();
   return SEVERITY_LABELS[severity] ?? (severity === '' ? 'Problema' : severity);
+}
+
+/**
+ * Canonical kind of one issue.
+ *
+ * The backend `kind` wins; legacy payloads are classified with the same
+ * severity rule the backend uses (critical/high/medium/warning/error are
+ * errors, low/info are recommendations).
+ */
+export function issueKind(issue: AnalysisIssue): IssueKind {
+  if (issue.kind === 'error' || issue.kind === 'recommendation') {
+    return issue.kind;
+  }
+  return severityRank(issue) <= 2 ? 'error' : 'recommendation';
+}
+
+/** Lifecycle badge of one diagnostic; `null` when the payload has no state. */
+export function issueStateBadge(issue: AnalysisIssue): IssueBadge | null {
+  const state = issue.state;
+  if (state === null || state === undefined) {
+    return null;
+  }
+  const label = STATE_LABELS[state];
+  if (label === undefined) {
+    return { label: state, tone: 'neutral' };
+  }
+  return { label, tone: STATE_TONES[state] };
+}
+
+/** Stable identity used by `@for` so a filtered list never loses its rows. */
+export function issueTrackId(issue: AnalysisIssue, index: number): string {
+  const id = (issue.id ?? '').trim();
+  if (id !== '') {
+    return id;
+  }
+  const file = issue.file ?? '';
+  return `${file}|${issue.line ?? ''}|${issue.column ?? ''}|${issue.message}|${index}`;
 }
 
 export function severityTone(issue: AnalysisIssue): BadgeTone {

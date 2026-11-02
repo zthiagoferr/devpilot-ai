@@ -25,8 +25,14 @@ from app.languages.base import (
     compute_score,
     copy_coverage,
 )
+from app.languages.chunked import validate_chunked
 from app.languages.detector import detect_language
+from app.languages.partition import PartitionLimits
 from app.languages.spec import SPECS
+from app.languages.validators.advpl_official import (
+    OfficialAdvplValidatorUnavailable,
+    get_official_validator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +63,8 @@ def validate_source(
     requested_language: str | None = None,
     path: str | None = None,
     context: ValidationContext | None = None,
+    chunking: bool = True,
+    limits: PartitionLimits | None = None,
 ) -> ValidationResult:
     """Detect and structurally validate ``source``.
 
@@ -66,6 +74,10 @@ def validate_source(
     this function. Invalid non-empty manual language values raise
     :class:`UnsupportedLanguageError`, because they indicate a caller bug
     rather than an analyzable file.
+
+    ``chunking`` (default ``True``) enables safe partitioning of large sources.
+    ``limits`` overrides the configured thresholds; the legacy signature keeps
+    working because both arguments are optional.
     """
     effective_context = _context_for(path, context)
     document_path = effective_context.path
@@ -81,8 +93,32 @@ def validate_source(
         return _unknown_result(detection, document_path)
 
     validator = get_validator(detection.language)
+    if detection.language == "advpl":
+        try:
+            official_validator = get_official_validator(_settings())
+        except OfficialAdvplValidatorUnavailable as exc:
+            # Enabled but unavailable: fail explicitly instead of silently
+            # downgrading to the heuristic validator.
+            return _official_advpl_unavailable_result(
+                detection,
+                document_path,
+                exc,
+            )
+        if official_validator is not None:
+            validator = official_validator
+
     try:
-        result = validator.validate(source, effective_context)
+        if chunking and _chunking_enabled():
+            result = validate_chunked(
+                validator,
+                source,
+                effective_context,
+                language=detection.language,
+                detection=detection,
+                limits=limits,
+            )
+        else:
+            result = validator.validate(source, effective_context)
         if not isinstance(result, ValidationResult):
             raise TypeError("Validator did not return a ValidationResult.")
     except Exception as exc:  # noqa: BLE001 - validator failures are contained
@@ -131,6 +167,63 @@ def validate_source(
         result = _flag_low_confidence(result, document_path)
 
     return result
+
+
+def _settings() -> Any:
+    from app.core.config import get_settings
+
+    return get_settings()
+
+
+def _chunking_enabled() -> bool:
+    return bool(getattr(_settings(), "analysis_chunking_enabled", True))
+
+
+def _official_advpl_unavailable_result(
+    detection: Detection,
+    document_path: str | None,
+    exc: Exception,
+) -> ValidationResult:
+    """Return an explicit incomplete result when official ADVPL is enabled."""
+    reason = "official_validator_unavailable:advpl"
+    issue = LanguageIssue(
+        severity="high",
+        message=(
+            "Official ADVPL validation is enabled but no official validator is "
+            "available in this build."
+        ),
+        cause="official_validator_unavailable",
+        file=document_path,
+        language="advpl",
+    )
+    issues = (issue,)
+    return ValidationResult(
+        language="advpl",
+        detection=detection,
+        issues=issues,
+        score=compute_score(issues),
+        summary="Official ADVPL validation could not be completed.",
+        metadata={
+            "validator": {
+                "name": "advpl_official",
+                "official": True,
+                "available": False,
+            },
+            "validation_skipped": False,
+            "score_status": "unavailable",
+            "analysis_completeness": "incomplete",
+            "completeness_reasons": [
+                reason,
+                "checks_disabled:official_validation",
+            ],
+            "checks_disabled": ["official_validation"],
+            "official_validation": {
+                "enabled": True,
+                "available": False,
+                "reason": str(exc),
+            },
+        },
+    )
 
 
 def _context_for(
@@ -199,6 +292,12 @@ def _flag_low_confidence(
     metadata: dict[str, Any] = dict(result.metadata)
     metadata["low_confidence"] = True
     metadata["score_status"] = "partial"
+    if metadata.get("analysis_completeness") == "complete":
+        metadata["analysis_completeness"] = "partial"
+        reasons = list(metadata.get("completeness_reasons") or [])
+        if "score_status:partial" not in reasons:
+            reasons.append("score_status:partial")
+        metadata["completeness_reasons"] = reasons
     return replace(
         result,
         issues=issues,

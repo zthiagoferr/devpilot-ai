@@ -362,9 +362,77 @@ def test_undeclared_reference_still_flags_default_exported_unknown_name() -> Non
     assert "missing" in references[0].message
 
 
+def test_undeclared_function_call_is_high() -> None:
+    result = validate("function run() {\n  ejecutar();\n}\nrun();\n")
+    calls = [
+        issue for issue in result.issues if issue.cause == "undeclared_function"
+    ]
+
+    assert len(calls) == 1
+    assert calls[0].severity == "high"
+    assert calls[0].line == 2
+    assert "ejecutar" in calls[0].message
+
+    # A free call is not also reported as a generic reference.
+    assert not [
+        issue
+        for issue in result.issues
+        if issue.cause == "undeclared_reference" and issue.line == 2
+    ]
+
+
+def test_declared_and_hoisted_functions_are_silent() -> None:
+    declared = validate("function run() {\n  return 1;\n}\nrun();\n")
+    hoisted = validate("run();\nfunction run() {\n  return 1;\n}\n")
+    generator = validate(
+        "function* gen() {\n  yield 1;\n}\n"
+        "for (const value of gen()) { console.log(value); }\n"
+    )
+
+    assert "undeclared_function" not in causes(declared)
+    assert "undeclared_function" not in causes(hoisted)
+    assert "undeclared_function" not in causes(generator)
+    assert "undeclared_reference" not in causes(generator)
+
+
+def test_known_globals_methods_and_member_calls_are_silent() -> None:
+    source = (
+        "const value = 1;\n"
+        "console.log(parseInt('1', 10), value);\n"
+        "const items = [value];\n"
+        "items.forEach((item) => console.log(item));\n"
+        "Math.max(1, 2);\n"
+        "window.setTimeout(() => {}, 0);\n"
+    )
+    result = validate(source)
+
+    assert "undeclared_function" not in causes(result)
+
+
+def test_object_and_class_methods_are_not_calls() -> None:
+    source = (
+        "const store = {\n"
+        "  load() { return 1; },\n"
+        "};\n"
+        "class Store {\n"
+        "  load() { return store.load(); }\n"
+        "}\n"
+        "new Store().load();\n"
+    )
+    result = validate(source)
+
+    assert "undeclared_function" not in causes(result)
+
+
 def test_coverage_metadata_declares_semantic_checks() -> None:
     coverage = validate("const value = 1;\n").metadata["coverage"]
 
-    for check in ("conditions", "loops", "comparisons", "references"):
+    for check in (
+        "conditions",
+        "loops",
+        "comparisons",
+        "references",
+        "call_resolution",
+    ):
         assert check in coverage["checks"]
     assert coverage["limitations"]

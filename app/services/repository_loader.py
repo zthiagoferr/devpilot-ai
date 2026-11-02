@@ -12,10 +12,10 @@ Scope decisions
   Markdown, JSON, or binary files are not downloaded because they cannot be
   analyzed meaningfully. A caller may narrow the allowlist with ``language``.
 * **Truncation, not failure, for size limits.** Individual files above
-  ``max_file_bytes`` are silently skipped (they cannot be analyzed anyway).
-  Exceeding ``max_files`` or ``max_total_bytes`` stops the load and sets
-  ``truncated=True`` instead of failing the whole request, so a user can still
-  analyze the files that fit.
+  ``max_file_bytes`` cannot be analyzed and are recorded in ``skipped`` with a
+  stable reason instead of being dropped silently. Exceeding ``max_files`` or
+  ``max_total_bytes`` stops the load and sets ``truncated=True`` instead of
+  failing the whole request, so a user can still analyze the files that fit.
 * **Repository paths for the relation graph.** Every blob path of the tree is
   collected (up to ``max_tree_paths``) so reference checks can distinguish
   ``resolved``/``missing`` from ``unknown``. When the path set is truncated the
@@ -55,6 +55,7 @@ from app.integrations.github_httpx import (
     GitHubRequestError,
     GitHubResponseError,
 )
+from app.diagnostics.completeness import derive_completeness
 from app.integrations.github_provider import GitHubProvider, RepositoryFile
 from app.languages.base import SUPPORTED_LANGUAGES, UnsupportedLanguageError
 from app.languages.detector import LANGUAGE_EXTENSIONS, detect_language
@@ -200,6 +201,14 @@ class LoadedRepositoryFile:
 
 
 @dataclass(frozen=True, slots=True)
+class SkippedFile:
+    """An eligible file the loader could not include, and why."""
+
+    path: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class RepositoryLoadResult:
     """Result of loading a repository for analysis."""
 
@@ -211,6 +220,25 @@ class RepositoryLoadResult:
     tree_complete: bool = True
     apps_json: dict[str, object] | None = None
     apps_json_path: str | None = None
+    #: Additive: eligible files that were not loaded, with a stable reason.
+    skipped: list[SkippedFile] = field(default_factory=list)
+
+    @property
+    def skipped_count(self) -> int:
+        return len(self.skipped)
+
+    @property
+    def completeness(self) -> str:
+        """Return ``complete``, ``partial`` or ``incomplete``.
+
+        A skipped file means the load did not cover every eligible path, which
+        the diagnostics model classifies as ``incomplete``. A truncated load
+        without skipped files is ``partial``.
+        """
+        return derive_completeness(
+            truncated=self.truncated,
+            skipped_files=self.skipped_count,
+        ).status
 
 
 _AUTO_LANGUAGE_VALUES: frozenset[str] = frozenset({"", "auto", "none"})
@@ -286,22 +314,27 @@ def _select_candidates(
     max_files: int,
     max_file_bytes: int,
     allowed_extensions: frozenset[str] | None = None,
-) -> tuple[list[RepositoryFile], bool]:
-    """Filter tree entries and cap the number of eligible files."""
+) -> tuple[list[RepositoryFile], bool, list[SkippedFile]]:
+    """Filter tree entries, cap eligible files and record every omission."""
     candidates: list[RepositoryFile] = []
+    skipped: list[SkippedFile] = []
     for entry in entries:
         if not _is_candidate(entry.path, allowed_extensions):
             continue
         if entry.size is not None:
             if isinstance(entry.size, bool) or entry.size <= 0:
+                skipped.append(SkippedFile(entry.path, "empty"))
                 continue
             if entry.size > max_file_bytes:
+                skipped.append(SkippedFile(entry.path, "max_file_bytes"))
                 continue
         candidates.append(entry)
 
     if len(candidates) > max_files:
-        return candidates[:max_files], True
-    return candidates, False
+        for entry in candidates[max_files:]:
+            skipped.append(SkippedFile(entry.path, "max_files"))
+        return candidates[:max_files], True, skipped
+    return candidates, False, skipped
 
 
 def _collect_tree_paths(
@@ -408,13 +441,12 @@ async def load_repository_files(
             max_bytes=apps_json_max_bytes,
         )
 
-    candidates, truncated = _select_candidates(
+    candidates, truncated, skipped = _select_candidates(
         entries,
         max_files=max_files,
         max_file_bytes=max_file_bytes,
         allowed_extensions=allowed_extensions,
     )
-
 
     files: list[LoadedRepositoryFile] = []
     total_bytes = 0
@@ -422,7 +454,7 @@ async def load_repository_files(
     transient_failures = 0
     aggregate_status: int | None = None
 
-    for entry in candidates:
+    for position, entry in enumerate(candidates):
         download_attempts += 1
         try:
             content = await _await_within_budget(
@@ -435,11 +467,15 @@ async def load_repository_files(
             )
         except GitHubContentUnavailableError:
             # Binary, non-UTF-8, or too large to inline: unusable by the analyzer.
+            skipped.append(SkippedFile(entry.path, "content_unavailable"))
             continue
         except RepositoryLoadDeadlineExceededError:
             if not files:
                 raise
             # Keep what already fits; the caller can still analyze those files.
+            skipped.append(SkippedFile(entry.path, "deadline"))
+            for remaining in candidates[position + 1 :]:
+                skipped.append(SkippedFile(remaining.path, "deadline"))
             truncated = True
             break
         except _TRANSIENT_FILE_ERRORS as error:
@@ -451,14 +487,25 @@ async def load_repository_files(
                     or _STATUS_PRIORITY[status] < _STATUS_PRIORITY[aggregate_status]
                 ):
                     aggregate_status = status
+            skipped.append(
+                SkippedFile(
+                    entry.path,
+                    "download_failed" if status is None else f"download_failed:{status}",
+                )
+            )
             continue
 
         encoded = content.encode("utf-8")
         if not encoded:
+            skipped.append(SkippedFile(entry.path, "empty"))
             continue
         if len(encoded) > max_file_bytes:
+            skipped.append(SkippedFile(entry.path, "max_file_bytes"))
             continue
         if total_bytes + len(encoded) > max_total_bytes:
+            skipped.append(SkippedFile(entry.path, "max_total_bytes"))
+            for remaining in candidates[position + 1 :]:
+                skipped.append(SkippedFile(remaining.path, "max_total_bytes"))
             truncated = True
             break
 
@@ -492,4 +539,5 @@ async def load_repository_files(
         tree_complete=tree_complete,
         apps_json=apps_json,
         apps_json_path=apps_json_path,
+        skipped=skipped,
     )

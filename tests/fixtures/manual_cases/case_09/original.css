@@ -1,0 +1,31 @@
+:root {
+  --cor-primaria: #112233;
+  --nao-usada: 10px;
+}
+
+.card {
+  color: var(--cor-inexistente);
+  background: not-a-color;
+  widht: 12px;
+  padding: 10;
+  border-color: #12345;
+  margin: 0;
+  margin: 1px;
+  animation: slide 1s ease-in-out;
+}
+
+@keyframes fade {
+  from { opacity: 0; }
+}
+
+.panel {
+  display: grid;
+  flex: 1 1 auto;
+  color: var(--cor-primaria) !important;
+}
+
+@media screen and (max-widht: 600px) {
+  .panel {
+    grid-template-columns: 1fr;
+  }
+}

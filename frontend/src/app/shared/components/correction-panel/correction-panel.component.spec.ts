@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiClient } from '../../../core/api/api-client';
 import { ApiError } from '../../../core/api/api-error.mapper';
-import { Correction } from '../../../core/api/api.types';
+import { Correction, CorrectionJobInfo } from '../../../core/api/api.types';
 import { AuthService } from '../../../core/auth/auth.service';
 import { CorrectionPanelComponent } from './correction-panel.component';
 
@@ -599,6 +599,58 @@ describe('CorrectionPanelComponent', () => {
     expect(element.textContent).toContain('src/app.prg:1');
   });
 
+  it('shows the final_status, iterations and the problems that were NOT corrected', async () => {
+    createCorrection.mockResolvedValue({
+      ...CORRECTION,
+      final_status: 'partial',
+      final_reason: 'budget',
+      iterations: [
+        {
+          iteration: 1,
+          batch: 1,
+          target_ids: ['diag-1'],
+          states: { 'diag-1': 'not_corrected' },
+          corrected: 1,
+          not_corrected: 1,
+          not_verifiable: 0,
+          regressed: 0,
+          new_issues: 0,
+          reverted: false,
+          reason: null,
+          elapsed_ms: 1200,
+        },
+      ],
+      issues_resolved: [{ message: 'Resolvido', severity: 'high', line: 2 }],
+      issues_remaining: [{ message: 'Permanece', severity: 'high', line: 9 }],
+      issues_new: [],
+      remaining_targets: [
+        {
+          message: 'Imagem sem texto alternativo',
+          severity: 'medium',
+          cause: 'missing_alt',
+          line: 7,
+          state: 'not_corrected',
+        },
+      ],
+      diagnostic_states: { 'diag-1': 'not_corrected' },
+    });
+    const fixture = create();
+    const element = fixture.nativeElement as HTMLElement;
+
+    buttonByText(element, 'Corrigir com IA')?.click();
+    await settle(fixture);
+
+    expect(element.textContent).toContain('Resultado da correção');
+    expect(element.textContent).toContain('Parcial');
+    expect(element.textContent).toContain('Motivo: orçamento de tempo esgotado');
+    expect(element.textContent).toContain('Iteração 1');
+    expect(element.textContent).toContain('1 resolvido(s)');
+    expect(element.textContent).toContain('1 restante(s)');
+    expect(element.textContent).toContain('Problemas NÃO corrigidos');
+    expect(element.textContent).toContain('Imagem sem texto alternativo');
+    expect(element.textContent).toContain('Não corrigido');
+  });
+
   it('keeps the user approval separate from a failed local validation', async () => {
     const failed: Correction = {
       ...CORRECTION,
@@ -685,18 +737,34 @@ const FULL_CORRECTION: Correction = {
 describe('CorrectionPanelComponent (full mode)', () => {
   const createCorrection = vi.fn();
   const decideCorrection = vi.fn();
+  const createCorrectionJob = vi.fn();
+  const getCorrectionJob = vi.fn();
+  const advanceCorrectionJob = vi.fn();
+  const listCorrections = vi.fn();
 
   beforeEach(async () => {
     createCorrection.mockReset();
     decideCorrection.mockReset();
+    createCorrectionJob.mockReset();
+    getCorrectionJob.mockReset();
+    advanceCorrectionJob.mockReset();
+    listCorrections.mockReset();
     createCorrection.mockResolvedValue(FULL_CORRECTION);
+    listCorrections.mockResolvedValue([]);
 
     await TestBed.configureTestingModule({
       imports: [CorrectionPanelComponent],
       providers: [
         {
           provide: ApiClient,
-          useValue: { createCorrection, decideCorrection },
+          useValue: {
+            createCorrection,
+            decideCorrection,
+            createCorrectionJob,
+            getCorrectionJob,
+            advanceCorrectionJob,
+            listCorrections,
+          },
         },
         {
           provide: AuthService,
@@ -884,6 +952,88 @@ describe('CorrectionPanelComponent (full mode)', () => {
     await settle(fixture);
 
     expect(busy[busy.length - 1]).toBe(false);
+  });
+
+  it('creates a job, polls it and advances exactly once without a double click', async () => {
+    const running: CorrectionJobInfo = {
+      id: 'job-1',
+      job_id: 'job-1',
+      analysis_id: 'analysis-1',
+      status: 'running',
+      language: 'advpl',
+      file: 'src/app.prg',
+      iteration: 0,
+      max_iterations: 3,
+      budget_seconds: 60,
+      final_status: null,
+      last_error_code: null,
+      progress: {
+        iteration: 0,
+        max_iterations: 3,
+        file: 'src/app.prg',
+        block: null,
+        block_start_line: null,
+        block_end_line: null,
+        state: 'running',
+        next_action: 'advance',
+        remaining_targets: 2,
+        completed_targets: 0,
+      },
+      created_at: '2026-11-01T12:00:00Z',
+      updated_at: '2026-11-01T12:00:00Z',
+    };
+    const done: CorrectionJobInfo = {
+      ...running,
+      status: 'complete',
+      iteration: 1,
+      final_status: 'complete',
+      progress: {
+        ...running.progress,
+        iteration: 1,
+        state: 'complete',
+        next_action: 'complete',
+        remaining_targets: 0,
+        completed_targets: 2,
+      },
+    };
+    createCorrectionJob.mockResolvedValue(running);
+    getCorrectionJob.mockResolvedValue(running);
+    advanceCorrectionJob.mockResolvedValue(done);
+
+    const fixture = createFull(0, true);
+    const element = fixture.nativeElement as HTMLElement;
+
+    // Two clicks in the same tick: the second one must not create/advance twice.
+    buttonByText(element, 'Correção em etapas (job)')?.click();
+    buttonByText(element, 'Correção em etapas (job)')?.click();
+    await settle(fixture);
+
+    expect(createCorrectionJob).toHaveBeenCalledTimes(1);
+    expect(getCorrectionJob).toHaveBeenCalledTimes(1);
+    expect(advanceCorrectionJob).toHaveBeenCalledTimes(1);
+    expect(createCorrection).not.toHaveBeenCalled();
+    expect(listCorrections).toHaveBeenCalledWith('analysis-1');
+
+    expect(element.textContent).toContain('Progresso da correção em etapas');
+    expect(element.textContent).toContain('Completo');
+    expect(element.textContent).toContain('Correção em etapas concluída');
+    expect(element.textContent).toContain('iteração 1 de 3');
+    expect(element.textContent).toContain('2 concluído(s)');
+  });
+
+  it('explains a 409 conflict when another request is advancing the job', async () => {
+    createCorrectionJob.mockRejectedValue(
+      new ApiError('unknown', 'The correction job is being advanced by another request.', {
+        status: 409,
+      }),
+    );
+    const fixture = createFull(0, true);
+    const element = fixture.nativeElement as HTMLElement;
+
+    buttonByText(element, 'Correção em etapas (job)')?.click();
+    await settle(fixture);
+
+    expect(element.textContent).toContain('Outra solicitação já está avançando este job.');
   });
 
   it('shows a PT-BR message when the full request fails', async () => {

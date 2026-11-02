@@ -11,6 +11,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast, runtime_checkable
 
+from app.diagnostics.catalog import resolve_kind, resolve_rule_id
+
 #: Languages for which a validator is available. ``unknown`` is a detection
 #: outcome, never a supported validation target.
 SUPPORTED_LANGUAGES: tuple[str, ...] = (
@@ -213,6 +215,21 @@ class LanguageIssue:
             "code": self.code,
             "rule_id": self.rule_id,
         }
+
+    @property
+    def resolved_rule_id(self) -> str:
+        """Return the canonical rule id resolved by the diagnostics catalog.
+
+        The property is derived so the constructor stays unchanged: validators
+        may keep providing a curated ``rule_id`` while every issue still exposes
+        a stable ``<PREFIX>-<CAUSE>`` identifier.
+        """
+        return resolve_rule_id(self.as_dict(), language=self.language)
+
+    @property
+    def kind(self) -> str:
+        """Return ``error`` or ``recommendation`` for this finding."""
+        return resolve_kind(self.as_dict(), self.resolved_rule_id)
 
 
 @dataclass(frozen=True, slots=True)

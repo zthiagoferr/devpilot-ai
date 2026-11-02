@@ -10,7 +10,10 @@ import {
 import { Router } from '@angular/router';
 
 import { ApiClient, isAbortError } from '../../../core/api/api-client';
-import { analysisSuccessMessage } from '../../../core/api/analysis-summary';
+import {
+  analysisSuccessMessage,
+  canonicalIssueCount,
+} from '../../../core/api/analysis-summary';
 import { isApiError } from '../../../core/api/api-error.mapper';
 import { Analysis, AnalysisLanguage } from '../../../core/api/api.types';
 import { AuthService } from '../../../core/auth/auth.service';
@@ -39,6 +42,10 @@ import {
   scoreStatusEmptyLabel,
   scoreStatusNotice,
 } from '../../../shared/utils/pt-br-messages';
+import {
+  completenessIssueCountLabel,
+  completenessNotice,
+} from '../../../shared/utils/analysis-completeness';
 import { RepositoryAnalysisComponent } from './repository-analysis.component';
 
 const MAX_SOURCE_BYTES = 1_000_000;
@@ -148,7 +155,7 @@ export class AnalysisNewComponent {
   protected readonly coverage = computed(() => this.result()?.result?.coverage ?? null);
 
   protected readonly structuralNote = computed(() =>
-    this.scoreStatus() === 'evaluated' && this.resultIssues().length === 0
+    this.scoreStatus() === 'evaluated' && this.resultIssueCount() === 0
       ? STRUCTURAL_SCORE_NOTE
       : null,
   );
@@ -183,6 +190,26 @@ export class AnalysisNewComponent {
   });
 
   protected readonly resultIssues = computed(() => this.result()?.result?.issues ?? []);
+
+  /** Canonical count: never derived from the free-text summary. */
+  protected readonly resultIssueCount = computed(() => canonicalIssueCount(this.result()?.result));
+
+  protected readonly resultIssueCounts = computed(() => this.result()?.result?.issue_counts ?? null);
+
+  protected readonly resultCompleteness = computed(
+    () => this.result()?.result?.analysis_completeness ?? null,
+  );
+
+  protected readonly issueCountLabel = computed(() =>
+    completenessIssueCountLabel(this.resultIssueCount(), this.resultCompleteness()),
+  );
+
+  protected readonly completeness = computed(() =>
+    // The repository tab renders its own banner with the omitted-file paths
+    // (which only the repository form knows); avoiding a duplicate message.
+    this.activeTab() === 'repository' ? null : completenessNotice(this.result()?.result),
+  );
+
   protected readonly displayScore = computed(() => {
     const status = this.scoreStatus();
     if (status === 'skipped' || status === 'unavailable') {
@@ -201,7 +228,7 @@ export class AnalysisNewComponent {
     return analysisSummaryPtBr({
       summary: analysis.result?.summary,
       score: this.displayScore(),
-      issueCount: this.resultIssues().length,
+      issueCount: this.resultIssueCount(),
       status: analysis.status,
     });
   });

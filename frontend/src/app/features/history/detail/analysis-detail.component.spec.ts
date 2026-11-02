@@ -128,6 +128,28 @@ describe('AnalysisDetailComponent', () => {
     expect(element.textContent).not.toContain('100/100');
   });
 
+  it('shows the completeness banner and the canonical count of a partial analysis', async () => {
+    getAnalysis.mockResolvedValue({
+      ...ANALYSIS,
+      result: {
+        ...ANALYSIS.result,
+        issue_counts: { total: 3, errors: 2, recommendations: 1 },
+        analysis_completeness: 'partial',
+        completeness_reasons: ['limit_exceeded:max_lines'],
+      },
+    });
+    const fixture = TestBed.createComponent(AnalysisDetailComponent);
+    fixture.componentRef.setInput('id', 'analysis-1');
+    fixture.detectChanges();
+    await settle(fixture);
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Análise parcial');
+    expect(element.textContent).toContain('limite excedido: quantidade de linhas');
+    expect(element.textContent).toContain('3 problemas (parcial)');
+    expect(element.textContent).toContain('Todos (3)');
+  });
+
   it('sorts issues by severity before rendering', async () => {
     const fixture = TestBed.createComponent(AnalysisDetailComponent);
     fixture.componentRef.setInput('id', 'analysis-1');

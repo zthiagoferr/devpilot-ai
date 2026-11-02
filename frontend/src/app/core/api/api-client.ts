@@ -18,6 +18,7 @@ import {
   CorrectionDecision,
   CorrectionExport,
   CorrectionExportFormat,
+  CorrectionJobInfo,
   CreateAnalysisRequest,
   OrchestratorStatus,
   RepositoryLoad,
@@ -98,6 +99,39 @@ export class ApiClient {
     signal?: AbortSignal,
   ): Promise<CorrectionBatchResponse> {
     return this.request<CorrectionBatchResponse>('POST', '/corrections/batch', payload, signal);
+  }
+
+  /**
+   * Creates a resumeable `full` correction job.
+   *
+   * The job is persisted without a provider call; each `advance` executes one
+   * engine iteration. Jobs are owner-scoped and require authentication.
+   */
+  createCorrectionJob(
+    payload: CorrectionCreate,
+    signal?: AbortSignal,
+  ): Promise<CorrectionJobInfo> {
+    return this.request<CorrectionJobInfo>('POST', '/corrections/full/jobs', payload, signal);
+  }
+
+  /** Reads job progress without ever calling the provider. */
+  getCorrectionJob(jobId: string, signal?: AbortSignal): Promise<CorrectionJobInfo> {
+    return this.request<CorrectionJobInfo>(
+      'GET',
+      `/corrections/full/jobs/${encodeURIComponent(jobId)}`,
+      undefined,
+      signal,
+    );
+  }
+
+  /** Executes exactly one engine iteration (`409` on a concurrent advance). */
+  advanceCorrectionJob(jobId: string, signal?: AbortSignal): Promise<CorrectionJobInfo> {
+    return this.request<CorrectionJobInfo>(
+      'POST',
+      `/corrections/full/jobs/${encodeURIComponent(jobId)}/advance`,
+      undefined,
+      signal,
+    );
   }
 
   listCorrections(analysisId: string, signal?: AbortSignal): Promise<Correction[]> {

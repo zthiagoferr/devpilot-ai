@@ -122,13 +122,18 @@ const STRUCTURAL_LANGUAGES: Readonly<Record<string, string>> = {
 
 const KNOWN_SUMMARIES: ReadonlyArray<{
   readonly pattern: RegExp;
-  readonly build: (match: RegExpMatchArray) => string;
+  readonly build: (match: RegExpMatchArray, context: AnalysisSummaryContext) => string;
 }> = [
   {
-    pattern:
-      /^Analysis completed with an overall score of (\d+)\/100 and (\d+) issue\(s\) found\.$/,
-    build: (match) =>
-      `Análise concluída com score geral de ${match[1]}/100 e ${issues(match[2] ?? '0')}.`,
+    // The legacy summary still carries a count, but it is only used as a
+    // trigger: the displayed count always comes from the canonical counter of
+    // the result, never from the text.
+    pattern: /^Analysis completed with an overall score of (\d+)\/100 and \d+ issue\(s\) found\.$/,
+    build: (match, context) => {
+      const base = `Análise concluída com score geral de ${match[1]}/100`;
+      const count = contextCount(context);
+      return count === null ? `${base}.` : `${base} e ${issueCountPhrase(count)}.`;
+    },
   },
   {
     pattern: /^(?:The )?[Aa]nalysis could not be completed\.$/,
@@ -152,17 +157,27 @@ const KNOWN_SUMMARIES: ReadonlyArray<{
       `Verificações estruturais de ${STRUCTURAL_LANGUAGES[match[1] ?? ''] ?? match[1]} não encontraram problemas.`,
   },
   {
-    pattern: /^(HTML|CSS|JavaScript) structural checks reported (\d+) issue\(s\)\.$/,
-    build: (match) =>
-      `Verificações estruturais de ${STRUCTURAL_LANGUAGES[match[1] ?? ''] ?? match[1]} encontraram ${problems(match[2] ?? '0')}.`,
+    pattern: /^(HTML|CSS|JavaScript) structural checks reported \d+ issue\(s\)\.$/,
+    build: (match, context) => {
+      const language = STRUCTURAL_LANGUAGES[match[1] ?? ''] ?? match[1];
+      const count = contextCount(context);
+      return count === null
+        ? `Verificações estruturais de ${language} encontraram problemas.`
+        : `Verificações estruturais de ${language} encontraram ${problemCountPhrase(count)}.`;
+    },
   },
   {
     pattern: /^No structural issues were found in the ADVPL source\.$/,
     build: () => 'Nenhum problema estrutural encontrado no código ADVPL.',
   },
   {
-    pattern: /^Structural analysis reported (\d+) issue\(s\)\.$/,
-    build: (match) => `A análise estrutural encontrou ${issues(match[1] ?? '0')}.`,
+    pattern: /^Structural analysis reported \d+ issue\(s\)\.$/,
+    build: (_match, context) => {
+      const count = contextCount(context);
+      return count === null
+        ? 'A análise estrutural encontrou problemas.'
+        : `A análise estrutural encontrou ${issueCountPhrase(count)}.`;
+    },
   },
   {
     pattern: /^Python syntax parsing completed without errors\.$/,
@@ -206,7 +221,7 @@ export function analysisSummaryPtBr(context: AnalysisSummaryContext): string {
   for (const entry of KNOWN_SUMMARIES) {
     const match = raw.match(entry.pattern);
     if (match !== null) {
-      return entry.build(match);
+      return entry.build(match, context);
     }
   }
   return composedSummary(context);
@@ -314,7 +329,11 @@ function composedSummary(context: AnalysisSummaryContext): string {
       ? Math.max(0, Math.round(context.issueCount))
       : null;
   const issueText =
-    count === null ? null : count === 0 ? 'nenhum problema encontrado' : issues(String(count));
+    count === null
+      ? null
+      : count === 0
+        ? 'nenhum problema encontrado'
+        : issueCountPhrase(count);
 
   const parts = [context.status === 'failed' ? 'Análise finalizada' : 'Análise concluída'];
   if (score !== null) {
@@ -326,19 +345,18 @@ function composedSummary(context: AnalysisSummaryContext): string {
   return `${parts.join(' ')}.`;
 }
 
-function issues(value: string): string {
-  const count = Number.parseInt(value, 10);
-  if (!Number.isFinite(count)) {
-    return 'problemas encontrados';
-  }
+function contextCount(context: AnalysisSummaryContext): number | null {
+  const value = context.issueCount;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : null;
+}
+
+function issueCountPhrase(count: number): string {
   return `${count} ${count === 1 ? 'problema encontrado' : 'problemas encontrados'}`;
 }
 
-function problems(value: string): string {
-  const count = Number.parseInt(value, 10);
-  if (!Number.isFinite(count)) {
-    return 'problemas';
-  }
+function problemCountPhrase(count: number): string {
   return `${count} ${count === 1 ? 'problema' : 'problemas'}`;
 }
 

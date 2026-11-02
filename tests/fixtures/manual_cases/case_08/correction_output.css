@@ -1,0 +1,7 @@
+.container {
+  display: flex;
+  align-items: middle;
+  color: #112233;
+  width: 10px;
+  margin: 10px;
+}

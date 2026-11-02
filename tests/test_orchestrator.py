@@ -40,11 +40,11 @@ async def test_orchestrator_delegates_code_analysis() -> None:
 
     assert result["agent"] == "orchestrator"
     assert result["status"] == "completed"
-    assert result["delegated_to"] == "code_agent"
+    assert result["delegated_to"] == ["language_agent"]
 
     code_result = result["result"]
 
-    assert code_result["agent"] == "code_agent"
+    assert code_result["agent"] == "language_agent"
     assert code_result["project_name"] == "devpilot-ai"
     assert code_result["score"] == 100
     assert code_result["issues"] == []
@@ -144,7 +144,7 @@ async def test_orchestrator_runs_full_analysis() -> None:
     assert result["agent"] == "orchestrator"
     assert result["status"] == "completed"
     assert result["delegated_to"] == [
-        "code_agent",
+        "language_agent",
         "test_agent",
         "docs_agent",
         "report_agent",
@@ -186,7 +186,7 @@ async def test_orchestrator_runs_full_analysis_with_insights() -> None:
 
     assert result["status"] == "completed"
     assert result["delegated_to"] == [
-        "code_agent",
+        "language_agent",
         "test_agent",
         "docs_agent",
         "report_agent",
