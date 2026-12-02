@@ -10,7 +10,10 @@ import {
 } from '@angular/core';
 
 import { ApiClient, isAbortError } from '../../../core/api/api-client';
-import { analysisSuccessMessage } from '../../../core/api/analysis-summary';
+import {
+  analysisSuccessMessage,
+  canonicalIssueCount,
+} from '../../../core/api/analysis-summary';
 import { isApiError } from '../../../core/api/api-error.mapper';
 import {
   Analysis,
@@ -31,6 +34,7 @@ import {
   sourceByteLength,
 } from '../../../core/repositories/repository-store';
 import { repositoryEmptyMessagePtBr } from '../../../shared/utils/pt-br-messages';
+import { completenessNotice } from '../../../shared/utils/analysis-completeness';
 import { BadgeComponent } from '../../../shared/components/badge/badge.component';
 import { ButtonComponent } from '../../../shared/components/button/button.component';
 import {
@@ -146,6 +150,14 @@ export class RepositoryAnalysisComponent {
 
   protected readonly fileCount = computed(() => this.store.files().length);
 
+  protected readonly omittedFiles = computed(() => this.store.skipped());
+
+  protected readonly omittedFileCount = computed(() => this.store.skippedCount());
+
+  protected readonly completeness = computed(() =>
+    completenessNotice(this.lastAnalysis()?.result, this.omittedFiles()),
+  );
+
   /**
    * Exact `repository_context` sent with the analysis: the files already
    * loaded (with source and detected language) plus the tree metadata.
@@ -165,11 +177,16 @@ export class RepositoryAnalysisComponent {
     if (files.length === 0) {
       return null;
     }
+    const omitted = this.omittedFiles().map((file) => ({
+      path: file.path,
+      reason: file.reason,
+    }));
     return {
       files,
       paths: [...this.store.paths()],
       tree_complete: this.store.treeComplete(),
       truncated: this.store.truncated(),
+      ...(omitted.length === 0 ? {} : { omitted_files: omitted }),
     };
   });
 
@@ -480,7 +497,9 @@ export class RepositoryAnalysisComponent {
       this.analyzed.emit(analysis);
       this.lastAnalysis.set(analysis);
       this.lastAnalyzedPath.set(file.path);
-      this.store.recordIssueCount(file.path, this.knownIssues(file.path).length);
+      // The canonical counter wins over the (possibly trimmed) issue list, so
+      // the repository row never disagrees with the displayed result.
+      this.store.recordIssueCount(file.path, canonicalIssueCount(analysis.result));
       this.submitStatus.set({
         tone: analysis.status === 'completed' ? 'success' : 'warning',
         message: analysisSuccessMessage(analysis),

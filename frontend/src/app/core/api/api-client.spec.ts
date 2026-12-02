@@ -212,6 +212,54 @@ describe('ApiClient', () => {
     expect(result.results[0]?.path).toBe('src/app.prg');
   });
 
+  it('creates, reads and advances correction jobs through the job endpoints', async () => {
+    const job = {
+      id: 'job-1',
+      job_id: 'job-1',
+      status: 'running',
+      language: 'advpl',
+      iteration: 0,
+      max_iterations: 2,
+      budget_seconds: 60,
+      progress: {
+        iteration: 0,
+        max_iterations: 2,
+        state: 'running',
+        next_action: 'advance',
+        remaining_targets: 1,
+        completed_targets: 0,
+      },
+      created_at: '2026-11-01T12:00:00Z',
+      updated_at: '2026-11-01T12:00:00Z',
+    };
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(JSON.stringify(job), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    const api = setup(async () => 'token-123');
+    const payload = {
+      mode: 'full' as const,
+      source_code: 'User Function X()\nReturn\n',
+      issues: [{ message: 'Bloco', severity: 'high' }],
+    };
+
+    await api.createCorrectionJob(payload);
+    await api.getCorrectionJob('job-1');
+    await api.advanceCorrectionJob('job-1');
+
+    const calls = fetchMock.mock.calls;
+    expect(calls[0]?.[0]).toBe('http://api.test/corrections/full/jobs');
+    expect(calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0]?.[1]?.body))).toEqual(payload);
+    expect(calls[1]?.[0]).toBe('http://api.test/corrections/full/jobs/job-1');
+    expect(calls[1]?.[1]?.method).toBe('GET');
+    expect(calls[2]?.[0]).toBe('http://api.test/corrections/full/jobs/job-1/advance');
+    expect(calls[2]?.[1]?.method).toBe('POST');
+  });
+
   it('lists, reads and decides corrections with the bearer token', async () => {
     fetchMock.mockImplementation(
       async () =>

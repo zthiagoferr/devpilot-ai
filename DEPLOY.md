@@ -75,7 +75,7 @@ Ordem recomendada:
 
 ## 2. Migrações manuais controladas
 
-As migrações Alembic (`alembic/versions/0001`–`0003`) são **aplicadas por você**,
+As migrações Alembic (`alembic/versions/0001`–`0004`) são **aplicadas por você**,
 uma única vez, de uma máquina confiável. Elas não rodam no build nem no start da
 Vercel e não rodam pelo GitHub Actions.
 
@@ -105,13 +105,19 @@ Vercel e não rodam pelo GitHub Actions.
    .venv/bin/alembic upgrade head
    ```
 
-   As revisões **0001–0003 não foram alteradas** nesta etapa:
+   As revisões **0001–0003 não foram alteradas** nesta etapa, e a cadeia passa
+   a terminar em **0004**:
 
    - **0001** cria o schema base de `analyses`;
    - **0002** adiciona `analyses.user_id` (sem backfill: linhas antigas ficam
      com `user_id NULL` e não aparecem em nenhum histórico);
    - **0003** cria a tabela aditiva `analysis_corrections`, sem alterar tabelas
-     existentes.
+     existentes;
+   - **0004** (`0004_add_correction_jobs`) cria a tabela aditiva
+     `correction_jobs` (20 colunas) com índices em `analysis_id`, `user_id` e
+     `status`, mantendo a FK para `analyses.id` com `ON DELETE CASCADE`. É
+     **estritamente aditiva**: não altera tabelas, colunas, constraints ou
+     linhas existentes, então é segura em banco já em produção.
 
 4. Confira o estado:
 
@@ -322,7 +328,9 @@ quando houver configuração.
 
 1. Banco (Neon) e API (Vercel) conforme as seções 1–3. As migrações são
    aplicadas manualmente (seção 2) e cobrem **0001**, **0002** (adiciona
-   `analyses.user_id`) e **0003** (tabela aditiva `analysis_corrections`).
+   `analyses.user_id`), **0003** (tabela aditiva `analysis_corrections`) e
+   **0004** (tabela aditiva `correction_jobs`, com índice em `analysis_id`,
+   `user_id` e `status`).
 2. Variáveis do Firebase na Vercel (5.2) e novo deployment.
 3. Configuração pública do Firebase no frontend (5.3) + publicação do Pages
    (seção 4).
@@ -505,6 +513,7 @@ Substitua `$API` pela URL da Vercel e `$FRONTEND` por
 - **Banco (Neon):** prefira restaurar um branch/snapshot do Neon. `alembic
   downgrade` só deve ser usado se realmente necessário e **com aviso
   destrutivo**:
+  - `0004 → 0003` remove a tabela `correction_jobs` (e seus índices);
   - `0003 → 0002` remove a tabela `analysis_corrections`;
   - `0002 → 0001` remove a coluna `analyses.user_id`.
   Faça backup antes e confirme o alvo com `alembic current`.

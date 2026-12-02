@@ -168,11 +168,12 @@ class OrchestratorAgent(BaseAgent):
 
         if task in _LANGUAGE_TASKS:
             detection = self._detection_for(context)
-            if detection.language != "python":
+            # Python ``code`` and ``full_analysis`` use the deterministic
+            # PythonValidator (via LanguageCodeAgent) as the primary source of
+            # findings and score. Python ``tests``/``docs`` keep the legacy
+            # agents, while every non-Python task stays on the language agent.
+            if detection.language != "python" or task in {"code", "full_analysis"}:
                 return await self._execute_language_analysis(context, task, detection)
-
-        if task == "full_analysis":
-            return await self._execute_full_analysis(context)
 
         selected_agent = self._agents.get(task)
         result = await selected_agent.execute(context)
@@ -197,6 +198,12 @@ class OrchestratorAgent(BaseAgent):
         detection: Detection,
     ) -> dict[str, Any]:
         language_context = {**context, "detection": detection}
+
+        if task == "full_analysis" and detection.language == "python":
+            return await self._execute_python_language_full_analysis(
+                context,
+                detection,
+            )
 
         if task == "full_analysis":
             report = await self._language_report_agent.execute(
@@ -265,12 +272,49 @@ class OrchestratorAgent(BaseAgent):
         delegated.append(self._agent_name(self._development_agent, "development_agent"))
         return {"agent": self.name, "status": development.get("status", "failed"), "planning_result": planning, "development_result": development, "delegated_agents": delegated, "delegated_to": ["planning_agent", "development_agent"]}
 
-    async def _execute_full_analysis(self, context: dict[str, Any]) -> dict[str, Any]:
-        analyses = {task: await self._agents[task].execute(context) for task in ("code", "tests", "docs")}
-        report = await self._report_agent.execute({"project_name": context["project_name"], "analyses": analyses})
-        delegated = [self._agents[t].name for t in ("code", "tests", "docs")] + [self._report_agent.name]
+    async def _execute_python_language_full_analysis(
+        self,
+        context: dict[str, Any],
+        detection: Detection,
+    ) -> dict[str, Any]:
+        """Run the Python validator plus the advisory test/docs agents.
+
+        ``code`` is the primary analysis and therefore the only entry the
+        ReportAgent uses for ``overall_score``. The test/docs findings are
+        recommendations (`TEST-*`/`DOC-*`) and never change that score.
+        """
+        language_context = {**context, "detection": detection}
+        code = await self._language_agent.execute(language_context)
+        analyses = {
+            "code": code,
+            "tests": await self._agents["tests"].execute(context),
+            "docs": await self._agents["docs"].execute(context),
+        }
+        report = await self._report_agent.execute(
+            {"project_name": context["project_name"], "analyses": analyses}
+        )
+        delegated = [self._language_agent.name, "test_agent", "docs_agent", self._report_agent.name]
         result: dict[str, Any] = {"report": report}
         if self._insights_agent is not None:
             result["insights"] = await self._insights_agent.execute({"report": report})
             delegated.append(self._insights_agent.name)
         return {"agent": self.name, "status": "completed", "delegated_to": delegated, "result": result}
+
+    async def _execute_full_analysis(self, context: dict[str, Any]) -> dict[str, Any]:
+        """Compatibility entry point for the full-analysis task.
+
+        The public routing now reaches the language pipeline directly; this
+        method delegates to it so an internal caller cannot fall back to the
+        legacy ``CodeAgent`` for Python.
+        """
+        detection = self._detection_for(context)
+        if detection.language == "python":
+            return await self._execute_python_language_full_analysis(
+                context,
+                detection,
+            )
+        return await self._execute_language_analysis(
+            context,
+            "full_analysis",
+            detection,
+        )

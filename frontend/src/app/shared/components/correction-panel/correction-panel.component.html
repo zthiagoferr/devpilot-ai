@@ -1,4 +1,4 @@
-<div class="correction" [attr.aria-busy]="requesting() || deciding() ? 'true' : null">
+<div class="correction" [attr.aria-busy]="requesting() || deciding() || jobBusy() ? 'true' : null">
   <header class="correction__header">
     <div class="correction__title">
       <h3 class="text-heading font-semibold text-text" [id]="headingId">{{ heading() }}</h3>
@@ -21,6 +21,16 @@
 
   @if (status(); as currentStatus) {
     <app-inline-status [tone]="currentStatus.tone" [message]="currentStatus.message" />
+  }
+
+  @if (jobPresentation(); as jobInfo) {
+    <section class="correction__job" aria-label="Progresso da correção em etapas">
+      <div class="correction__validation-header">
+        <h4 class="correction__section-title">Progresso da correção em etapas</h4>
+        <app-badge [tone]="jobInfo.tone">{{ jobInfo.label }}</app-badge>
+      </div>
+      <p class="mono-metric text-caption text-muted">{{ jobInfo.message }}</p>
+    </section>
   }
 
   @if (correction(); as item) {
@@ -147,6 +157,67 @@
       }
     </section>
 
+    @if (finalResult(); as final) {
+      <section class="correction__section" aria-label="Resultado da correção">
+        <div class="correction__validation-header">
+          <h4 class="correction__section-title">Resultado da correção</h4>
+          <app-badge [tone]="final.tone">{{ final.label }}</app-badge>
+        </div>
+
+        @if (final.reason; as reason) {
+          <p class="text-body-sm text-muted">Motivo: {{ reason }}</p>
+        }
+
+        <p class="text-body-sm text-muted">
+          {{ final.iterations.length }}
+          {{ final.iterations.length === 1 ? 'iteração' : 'iterações' }} ·
+          {{ final.resolvedCount }} resolvido(s) · {{ final.remainingCount }} restante(s) ·
+          {{ final.newCount }} novo(s)
+        </p>
+
+        @if (final.iterations.length > 0) {
+          <ul class="correction__iteration-list">
+            @for (iteration of final.iterations; track iteration.iteration) {
+              <li class="correction__iteration">
+                <span class="correction__finding-text">Iteração {{ iteration.iteration }}</span>
+                <span class="correction__finding-meta">
+                  {{ iteration.corrected ?? 0 }} corrigido(s) ·
+                  {{ iteration.not_corrected ?? 0 }} não corrigido(s) ·
+                  {{ iteration.regressed ?? 0 }} regressão(ões)
+                  @if (iteration.reason; as reason) {
+                    · motivo: {{ reason }}
+                  }
+                </span>
+              </li>
+            }
+          </ul>
+        }
+
+        @if (final.remainingTargets.length > 0) {
+          <div class="correction__findings">
+            <p class="correction__findings-title">Problemas NÃO corrigidos</p>
+            <ul class="correction__finding-list">
+              @for (target of final.remainingTargets; track target.id ?? $index) {
+                <li class="correction__finding">
+                  @if (findingState(target); as state) {
+                    <app-badge [tone]="state.tone">{{ state.label }}</app-badge>
+                  } @else {
+                    <app-badge [tone]="findingTone(target)">
+                      {{ findingSeverity(target) }}
+                    </app-badge>
+                  }
+                  <span class="correction__finding-text">{{ findingLabel(target) }}</span>
+                  @if (findingLocation(target); as location) {
+                    <span class="correction__finding-meta">{{ location }}</span>
+                  }
+                </li>
+              }
+            </ul>
+          </div>
+        }
+      </section>
+    }
+
     <section class="correction__section">
       <div class="correction__validation-header">
         <h4 class="correction__section-title">Decisão</h4>
@@ -205,6 +276,24 @@
           única passagem. A sugestão não é aplicada automaticamente e a validação exibida é local
           e heurística.
         </p>
+        @if (authenticated()) {
+          <div class="correction__actions">
+            <app-button
+              size="sm"
+              variant="secondary"
+              [loading]="jobBusy()"
+              [disabled]="!canRequest() || jobBusy()"
+              (click)="startJob()"
+            >
+              <app-icon name="clock" [size]="15" />
+              Correção em etapas (job)
+            </app-button>
+          </div>
+          <p class="text-caption text-muted">
+            A correção em etapas processa o arquivo em iterações verificáveis e permite retomar de
+            onde parou. Requer login.
+          </p>
+        }
       } @else {
         <p class="text-body-sm text-muted">
           A IA propõe um código corrigido para este problema. A sugestão não é aplicada

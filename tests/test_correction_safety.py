@@ -96,3 +96,23 @@ def test_version_suppresses_unverified_totvs_issues() -> None:
     )
 
     assert issues == []
+
+
+def test_totvs_issue_cap_reports_truncation_metadata() -> None:
+    """Menor 7: cutting at 20 must not be silent."""
+    names = [f"FWRecurso{index:02d}" for index in range(25)]
+    corrected = "User Function Teste()\n" + "\n".join(
+        f"    {name}()" for name in names
+    ) + "\nReturn Nil\n"
+
+    issues = detect_unverified_totvs_usage(
+        "User Function Teste()\nReturn Nil\n",
+        corrected,
+        "",
+        protheus_version=None,
+    )
+
+    assert len(issues) == 20
+    assert issues.truncated is True
+    assert issues.total == 25
+    assert {issue.code for issue in issues} == set(names[:20])

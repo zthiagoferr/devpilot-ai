@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -30,8 +31,20 @@ PROTECTED_PATHS: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/repositories/load"),
         ("POST", "/corrections"),
         ("POST", "/corrections/batch"),
+        ("POST", "/corrections/full/jobs"),
     }
 )
+
+#: Dynamic jobs route: each advance is one expensive engine iteration and costs
+#: one request of the same correction quota.
+_JOB_ADVANCE_RE = re.compile(r"^/corrections/full/jobs/[^/]+/advance$")
+
+
+def is_protected(method: str, path: str) -> bool:
+    """Return whether ``method path`` is an expensive, throttled endpoint."""
+    if (method, path) in PROTECTED_PATHS:
+        return True
+    return method == "POST" and bool(_JOB_ADVANCE_RE.match(path))
 
 #: Paths that use the dedicated correction limits. Kept as a constant so the
 #: middleware stays a pure function of the settings object.
@@ -48,7 +61,7 @@ def _rate_limit_for(settings: Any, path: str) -> tuple[int, float]:
     fallback to the shared ``rate_limit_*`` values, so existing callers (and
     tests) that provide only those attributes keep working.
     """
-    if path in CORRECTION_PATHS:
+    if path == CORRECTION_PATH or path.startswith(CORRECTION_PATH + "/"):
         raw_limit = getattr(settings, "correction_rate_limit_requests", None)
         if raw_limit is None:
             raw_limit = getattr(settings, "rate_limit_requests", 0)
@@ -175,7 +188,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         call_next: Callable[[Request], Any],
     ) -> Any:
         key_path = _normalise_path(request.url.path)
-        if (request.method, key_path) not in PROTECTED_PATHS:
+        if not is_protected(request.method, key_path):
             return await call_next(request)
 
         settings = self._settings_getter()

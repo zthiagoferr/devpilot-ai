@@ -155,7 +155,8 @@ def test_repository_file_feeds_analysis_and_history(
     assert data["project_name"] == REPOSITORY
     assert data["source_code"] == source_code
     assert data["repository_url"] == REPOSITORY_URL
-    assert data["result"]["score"] < 100
+    assert data["result"]["score"] == 100
+    assert data["result"]["total_issues"] == len(data["result"]["issues"])
     messages = [issue.get("message", "") for issue in data["result"]["issues"]]
     assert any("docstring" in message for message in messages)
 

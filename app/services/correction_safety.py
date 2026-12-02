@@ -55,6 +55,26 @@ _TOTVS_IDENTIFIER_RE = re.compile(
 _MAX_TOTVS_ISSUES = 20
 
 
+class TotvsUsageResult(list[LanguageIssue]):
+    """Unverified TOTVS findings plus how many were omitted by the cap.
+
+    Subclasses ``list`` so every existing caller keeps iterating the issues
+    unchanged. ``total`` is the number of distinct new identifiers found and
+    ``truncated`` says whether the per-correction cap applied.
+    """
+
+    def __init__(
+        self,
+        issues: list[LanguageIssue] | tuple[LanguageIssue, ...] = (),
+        *,
+        total: int = 0,
+        truncated: bool = False,
+    ) -> None:
+        super().__init__(issues)
+        self.total = int(total)
+        self.truncated = bool(truncated)
+
+
 def assert_no_execution_claims(text: str) -> None:
     """Raise :class:`CorrectionSafetyError` on a compile/run success claim."""
     if not isinstance(text, str) or not text:
@@ -77,15 +97,19 @@ def detect_unverified_totvs_usage(
     explanation: str,
     *,
     protheus_version: str | None,
-) -> list[LanguageIssue]:
+) -> TotvsUsageResult:
     """Return one issue per new TOTVS/Protheus identifier.
 
     Only identifiers absent from the original file are reported. When a
     Protheus version was supplied the caller is assumed to verify them against
     the official documentation, so nothing is flagged.
+
+    The result is capped at :data:`_MAX_TOTVS_ISSUES`; when the cap applies the
+    returned list exposes ``truncated=True`` and ``total=<distinct names>`` so
+    the omission is never silent.
     """
     if protheus_version and str(protheus_version).strip():
-        return []
+        return TotvsUsageResult(total=0, truncated=False)
 
     original_names = set(_TOTVS_IDENTIFIER_RE.findall(original or ""))
     corrected_names = set(_TOTVS_IDENTIFIER_RE.findall(corrected or ""))
@@ -108,11 +132,16 @@ def detect_unverified_totvs_usage(
                 code=name[:100],
             )
         )
-    return issues
+    return TotvsUsageResult(
+        issues,
+        total=len(new_names),
+        truncated=len(new_names) > _MAX_TOTVS_ISSUES,
+    )
 
 
 __all__ = [
     "FORBIDDEN_CLAIM_PATTERNS",
+    "TotvsUsageResult",
     "assert_no_execution_claims",
     "detect_unverified_totvs_usage",
 ]

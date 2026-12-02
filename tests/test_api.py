@@ -42,7 +42,7 @@ def test_code_analysis_endpoint() -> None:
 
     data = response.json()
 
-    assert data["agent"] == "code_agent"
+    assert data["agent"] == "language_agent"
     assert data["project_name"] == "devpilot-ai"
     assert data["score"] == 100
     assert data["issues"] == []
@@ -70,7 +70,7 @@ def test_orchestrate_full_analysis() -> None:
     assert data["status"] == "completed"
 
     assert data["delegated_to"] == [
-        "code_agent",
+        "language_agent",
         "test_agent",
         "docs_agent",
         "report_agent",

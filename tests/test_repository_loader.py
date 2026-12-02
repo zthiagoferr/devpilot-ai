@@ -133,6 +133,13 @@ async def test_loader_filters_by_extension_exclusion_and_size() -> None:
     assert result.truncated is False
     # Only eligible files are actually downloaded.
     assert provider.content_calls == ["src/app.py", "tests/test_app.py"]
+    # Size omissions are recorded, never silently dropped.
+    assert {(item.path, item.reason) for item in result.skipped} == {
+        ("huge.py", "max_file_bytes"),
+        ("empty.py", "empty"),
+    }
+    assert result.skipped_count == 2
+    assert result.completeness == "incomplete"
 
 
 @pytest.mark.asyncio
@@ -158,6 +165,10 @@ async def test_loader_truncates_at_max_files() -> None:
     assert [item.path for item in result.files] == ["a.py", "b.py"]
     assert result.truncated is True
     assert provider.content_calls == ["a.py", "b.py"]
+    assert [(item.path, item.reason) for item in result.skipped] == [
+        ("c.py", "max_files")
+    ]
+    assert result.completeness == "incomplete"
 
 
 @pytest.mark.asyncio
@@ -205,6 +216,10 @@ async def test_loader_skips_unavailable_content() -> None:
 
     assert [item.path for item in result.files] == ["good.py"]
     assert result.truncated is False
+    assert [(item.path, item.reason) for item in result.skipped] == [
+        ("binary.py", "content_unavailable")
+    ]
+    assert result.completeness == "incomplete"
 
 
 @pytest.mark.asyncio
@@ -219,6 +234,10 @@ async def test_loader_skips_empty_content() -> None:
     )
 
     assert result.files == []
+    assert [(item.path, item.reason) for item in result.skipped] == [
+        ("blank.py", "empty")
+    ]
+    assert result.completeness == "incomplete"
 
 
 @pytest.mark.asyncio
@@ -275,6 +294,13 @@ async def test_loader_skips_per_file_failures_and_keeps_the_other_files() -> Non
 
     assert [item.path for item in result.files] == ["good.py"]
     assert result.truncated is False
+    assert {(item.path, item.reason) for item in result.skipped} == {
+        ("rate_limited.py", "download_failed:429"),
+        ("vanished.py", "download_failed"),
+        ("broken_upstream.py", "download_failed:502"),
+        ("slow.py", "download_failed:504"),
+    }
+    assert result.completeness == "incomplete"
     # Every candidate was attempted; only the healthy one was kept.
     assert provider.content_calls == [
         "rate_limited.py",

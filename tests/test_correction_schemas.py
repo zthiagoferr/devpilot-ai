@@ -137,6 +137,27 @@ def test_full_mode_deduplicates_explicit_issues() -> None:
     assert [issue.line for issue in request.issues] == [5, 6]
 
 
+def test_full_mode_keeps_distinct_ids_without_a_line() -> None:
+    """Menor 5: ``id`` encodes the occurrence and must not be collapsed."""
+    shared = {
+        "message": "Image is missing an alt attribute.",
+        "severity": "medium",
+        "base_id": "base-1",
+        "line": None,
+    }
+    first = CorrectionIssueRef(id="id-1", **shared)
+    second = CorrectionIssueRef(id="id-2", **shared)
+    duplicate = CorrectionIssueRef(id="id-1", **shared)
+
+    request = _create(
+        mode="full",
+        issue=None,
+        issues=[first, second, duplicate],
+    )
+
+    assert [issue.id for issue in request.issues] == ["id-1", "id-2"]
+
+
 def test_single_mode_rejects_issues() -> None:
     with pytest.raises(ValidationError):
         _create(

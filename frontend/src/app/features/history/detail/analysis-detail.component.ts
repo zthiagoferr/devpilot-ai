@@ -10,6 +10,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 
 import { ApiClient, isAbortError } from '../../../core/api/api-client';
+import { canonicalIssueCount } from '../../../core/api/analysis-summary';
 import { ApiError, isApiError } from '../../../core/api/api-error.mapper';
 import { Analysis, AnalysisIssue } from '../../../core/api/api.types';
 import { AuthService } from '../../../core/auth/auth.service';
@@ -20,6 +21,7 @@ import { CardComponent } from '../../../shared/components/card/card.component';
 import { CoverageSummaryComponent } from '../../../shared/components/coverage-summary/coverage-summary.component';
 import { ErrorStateComponent } from '../../../shared/components/error-state/error-state.component';
 import { IconComponent } from '../../../shared/components/icon/icon.component';
+import { InlineStatusComponent } from '../../../shared/components/inline-status/inline-status.component';
 import { IssueListComponent } from '../../../shared/components/issue-list/issue-list.component';
 import { languageLabel } from '../../../shared/components/language-select/language-options';
 import { ScoreRingComponent } from '../../../shared/components/score-ring/score-ring.component';
@@ -31,6 +33,10 @@ import {
   resolveScoreStatus,
   scoreStatusEmptyLabel,
 } from '../../../shared/utils/pt-br-messages';
+import {
+  completenessIssueCountLabel,
+  completenessNotice,
+} from '../../../shared/utils/analysis-completeness';
 
 type LoadState = 'loading' | 'ready' | 'unauthorized' | 'error';
 
@@ -70,6 +76,7 @@ const TASK_LABELS: Readonly<Record<string, string>> = {
     CoverageSummaryComponent,
     ErrorStateComponent,
     IconComponent,
+    InlineStatusComponent,
     IssueListComponent,
     ScoreRingComponent,
     SkeletonComponent,
@@ -126,8 +133,22 @@ export class AnalysisDetailComponent {
     return this.analysis()?.result?.score ?? null;
   });
 
+  protected readonly issueCount = computed(() => canonicalIssueCount(this.analysis()?.result));
+
+  protected readonly issueCounts = computed(() => this.analysis()?.result?.issue_counts ?? null);
+
+  protected readonly completeness = computed(() => completenessNotice(this.analysis()?.result));
+
+  protected readonly completenessStatus = computed(
+    () => this.analysis()?.result?.analysis_completeness ?? null,
+  );
+
+  protected readonly issueCountLabel = computed(() =>
+    completenessIssueCountLabel(this.issueCount(), this.completenessStatus()),
+  );
+
   protected readonly structuralNote = computed(() =>
-    this.scoreStatus() === 'evaluated' && this.issues().length === 0
+    this.scoreStatus() === 'evaluated' && this.issueCount() === 0
       ? STRUCTURAL_SCORE_NOTE
       : null,
   );
@@ -141,7 +162,7 @@ export class AnalysisDetailComponent {
     return analysisSummaryPtBr({
       summary: result?.summary,
       score: this.score(),
-      issueCount: result?.issues?.length ?? 0,
+      issueCount: canonicalIssueCount(result),
       status: analysis?.status,
     });
   });

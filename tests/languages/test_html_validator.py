@@ -16,7 +16,7 @@ VALID_HTML = """<!DOCTYPE html>
   <h1>Title</h1>
   <img src="logo.png" alt="Logo">
   <label for="name">Name</label>
-  <input id="name" type="text">
+  <input id="name" name="name" type="text">
 </body>
 </html>
 """
@@ -416,6 +416,187 @@ def test_svg_title_does_not_satisfy_document_title() -> None:
 def test_coverage_metadata_declares_new_checks() -> None:
     coverage = validate(VALID_HTML).metadata["coverage"]
 
-    for check in ("document_metadata", "link_targets"):
+    for check in ("document_metadata", "link_targets", "form_controls"):
         assert check in coverage["checks"]
     assert coverage["limitations"]
+
+
+FORM_CLEAN = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Form</title>
+</head>
+<body>
+<main>
+<h1>Login</h1>
+<form method="post" action="/login">
+  <label for="user">User</label>
+  <input id="user" name="user" type="text">
+  <label for="pass">Password</label>
+  <input id="pass" name="pass" type="password" required autocomplete="current-password">
+  <button type="submit">Send</button>
+</form>
+</main>
+</body>
+</html>
+"""
+
+
+def test_well_formed_form_has_no_new_findings() -> None:
+    """False-positive guard: name/required/autocomplete/method post are clean."""
+    result = validate(FORM_CLEAN)
+    new_causes = {
+        "input_missing_name",
+        "password_not_required",
+        "age_allows_negative",
+        "prefilled_password",
+        "password_missing_autocomplete",
+        "email_input_type",
+        "unsafe_form_method",
+        "button_missing_type",
+        "button_not_submit",
+        "missing_fieldset",
+        "missing_main",
+        "missing_h1",
+        "multiple_h1",
+    }
+    assert not (set(causes(result)) & new_causes)
+
+
+def test_input_without_name_is_medium() -> None:
+    source = FORM_CLEAN.replace(' name="user"', "")
+    result = validate(source)
+    missing = [
+        issue for issue in result.issues if issue.cause == "input_missing_name"
+    ]
+
+    assert len(missing) == 1
+    assert missing[0].severity == "medium"
+    assert missing[0].line == 12
+
+
+def test_password_without_required_is_medium() -> None:
+    source = FORM_CLEAN.replace(" required", "")
+    result = validate(source)
+    missing = [
+        issue for issue in result.issues if issue.cause == "password_not_required"
+    ]
+
+    assert len(missing) == 1
+    assert missing[0].severity == "medium"
+    assert missing[0].line == 14
+
+
+def test_age_field_with_negative_min_is_medium() -> None:
+    source = FORM_CLEAN.replace(
+        '<input id="user" name="user" type="text">',
+        '<input id="age" name="age" type="number" min="-1">',
+    )
+    result = validate(source)
+    age = [
+        issue for issue in result.issues if issue.cause == "age_allows_negative"
+    ]
+
+    assert len(age) == 1
+    assert age[0].severity == "medium"
+
+
+def test_form_with_password_and_method_get_is_high() -> None:
+    source = FORM_CLEAN.replace('method="post"', 'method="get"')
+    result = validate(source)
+    unsafe = [
+        issue for issue in result.issues if issue.cause == "unsafe_form_method"
+    ]
+
+    assert len(unsafe) == 1
+    assert unsafe[0].severity == "high"
+    assert unsafe[0].line == 10
+
+
+def test_prefilled_password_is_high() -> None:
+    source = FORM_CLEAN.replace(
+        'type="password" required',
+        'type="password" value="secret" required',
+    )
+    result = validate(source)
+    prefilled = [
+        issue for issue in result.issues if issue.cause == "prefilled_password"
+    ]
+
+    assert len(prefilled) == 1
+    assert prefilled[0].severity == "high"
+
+
+def test_button_without_type_is_a_low_recommendation() -> None:
+    source = FORM_CLEAN.replace('<button type="submit">', "<button>")
+    result = validate(source)
+    buttons = [
+        issue for issue in result.issues if issue.cause == "button_missing_type"
+    ]
+
+    assert len(buttons) == 1
+    assert buttons[0].severity == "low"
+    assert buttons[0].kind == "recommendation"
+
+
+def test_form_pages_get_semantic_recommendations() -> None:
+    source = FORM_CLEAN.replace("<main>\n", "").replace("</main>\n", "")
+    source = source.replace("<h1>Login</h1>\n", "")
+    result = validate(source)
+    result_causes = causes(result)
+
+    assert result_causes.count("missing_main") == 1
+    assert result_causes.count("missing_h1") == 1
+    assert "missing_main" not in causes(validate(VALID_HTML))
+
+
+def test_multiple_h1_is_a_recommendation() -> None:
+    source = FORM_CLEAN.replace("<h1>Login</h1>", "<h1>Login</h1>\n<h1>Other</h1>")
+    result = validate(source)
+    headings = [issue for issue in result.issues if issue.cause == "multiple_h1"]
+
+    assert len(headings) == 1
+    assert headings[0].severity == "low"
+    assert "missing_h1" not in causes(result)
+
+
+def test_text_field_named_email_is_a_recommendation() -> None:
+    source = FORM_CLEAN.replace(
+        '<label for="user">User</label>', '<label for="email">Email</label>'
+    ).replace(
+        '<input id="user" name="user" type="text">',
+        '<input id="email" name="email" type="text">',
+    )
+    result = validate(source)
+    email = [issue for issue in result.issues if issue.cause == "email_input_type"]
+
+    assert len(email) == 1
+    assert email[0].severity == "low"
+    assert email[0].kind == "recommendation"
+
+
+def test_type_button_without_another_submit_is_a_warning() -> None:
+    source = FORM_CLEAN.replace(
+        '<button type="submit">Send</button>',
+        '<button type="button">Send</button>',
+    )
+    result = validate(source)
+    not_submit = [
+        issue for issue in result.issues if issue.cause == "button_not_submit"
+    ]
+
+    assert len(not_submit) == 1
+    assert not_submit[0].severity == "medium"
+
+    handled = source.replace(
+        '<button type="button">', '<button type="button" onclick="send()">'
+    )
+    assert "button_not_submit" not in causes(validate(handled))
+
+    with_submit = FORM_CLEAN.replace(
+        '<button type="submit">Send</button>',
+        '<button type="button">Cancel</button>'
+        '<button type="submit">Send</button>',
+    )
+    assert "button_not_submit" not in causes(validate(with_submit))

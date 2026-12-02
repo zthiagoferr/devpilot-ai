@@ -180,3 +180,108 @@ class AnalysisCorrection(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+
+class CorrectionJob(Base):
+    """A resumeable iterative correction job.
+
+    The serverless deployment has no worker: a job is created in ``queued``
+    state, ``GET`` only reads it, and each ``POST .../advance`` executes one
+    engine iteration under an optimistic lease. ``current_code``/``remaining``/
+    ``iterations`` are the persisted resume point; no source code or provider
+    payload is written to logs.
+    """
+
+    __tablename__ = "correction_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    analysis_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analyses.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+        index=True,
+    )
+    language: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+    )
+    file: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True,
+    )
+    source_code: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    current_code: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="queued",
+        index=True,
+    )
+    iteration: Mapped[int] = mapped_column(
+        nullable=False,
+        default=0,
+    )
+    max_iterations: Mapped[int] = mapped_column(
+        nullable=False,
+        default=3,
+    )
+    budget_seconds: Mapped[float] = mapped_column(
+        nullable=False,
+        default=80.0,
+    )
+    targets: Mapped[list | dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+    baseline: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+    remaining: Mapped[list | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+    iterations: Mapped[list | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+    lease_owner: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    last_error_code: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+        onupdate=_utc_now,
+        server_default=func.now(),
+    )

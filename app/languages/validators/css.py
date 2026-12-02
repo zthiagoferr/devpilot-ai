@@ -16,7 +16,7 @@ keywords, custom properties (``--*``), and the ``var()``/``env()``/``calc()``/
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.languages.base import (
     Detection,
@@ -45,12 +45,22 @@ COVERAGE: dict[str, list[str]] = {
         "value_types",
         "colors",
         "units",
+        "alignment_values",
+        "custom_properties",
+        "keyframes",
+        "media_queries",
+        "layout_conflicts",
     ],
     "limitations": [
         "No browser or runtime analysis",
         (
             "Property names and values are checked against a curated subset of "
-            "the specification; custom properties and var()/calc() are not resolved"
+            "the specification; custom properties and var()/calc() are not "
+            "resolved across files"
+        ),
+        (
+            "Unused custom properties and missing responsive breakpoints are "
+            "not reported: both depend on intent the stylesheet does not encode"
         ),
         "Structural checks only; not a CSS validator",
     ],
@@ -58,6 +68,22 @@ COVERAGE: dict[str, list[str]] = {
 
 _PROPERTY_RE = re.compile(r"-{0,2}[A-Za-z_][\w-]*")
 _IMPORTANT_RE = re.compile(r"!\s*important\b", re.IGNORECASE)
+
+#: Causes that require the whole stylesheet. Chunked validation emits these
+#: only from the global pass, so a split between rules never fabricates an
+#: ``unbalanced_*`` finding.
+_CSS_GLOBAL_CAUSES: frozenset[str] = frozenset(
+    {
+        "unbalanced_braces",
+        "unbalanced_parentheses",
+        "import_after_rules",
+        # A custom property or @keyframes name may be defined in another
+        # top-level block, so only the whole-stylesheet pass can resolve it.
+        "undefined_variable",
+        "undefined_keyframes",
+        "incomplete_keyframes",
+    }
+)
 
 #: Value categories used by the curated property table.
 _COLOR = "color"
@@ -574,6 +600,198 @@ _UNIT_RULES: dict[str, frozenset[str]] = {
 #: Categories whose numeric values may omit the unit (zero always may).
 _UNITLESS_CATEGORIES = frozenset({_NUMBER, _NUMBER_OR_LENGTH, _INTEGER})
 
+#: Alignment properties whose keyword values are validated against a curated
+#: table. ``align-items: middle`` is a common mistake (``middle`` belongs to
+#: ``vertical-align``).
+_ALIGNMENT_PROPERTIES = frozenset(
+    {
+        "align-content",
+        "align-items",
+        "align-self",
+        "justify-content",
+        "justify-items",
+        "justify-self",
+        "place-content",
+        "place-items",
+        "place-self",
+        "vertical-align",
+    }
+)
+
+_ALIGNMENT_KEYWORDS = frozenset(
+    {
+        "normal",
+        "stretch",
+        "center",
+        "start",
+        "end",
+        "self-start",
+        "self-end",
+        "flex-start",
+        "flex-end",
+        "left",
+        "right",
+        "baseline",
+        "first-baseline",
+        "last-baseline",
+        "first",
+        "last",
+        "space-between",
+        "space-around",
+        "space-evenly",
+        "safe",
+        "unsafe",
+        "legacy",
+        "anchor-center",
+        "auto",
+    }
+)
+
+_VERTICAL_ALIGN_KEYWORDS = frozenset(
+    {
+        "baseline",
+        "sub",
+        "super",
+        "text-top",
+        "text-bottom",
+        "middle",
+        "top",
+        "bottom",
+    }
+)
+
+#: Tokens of the ``animation`` shorthand that are not animation names.
+_ANIMATION_KEYWORDS = frozenset(
+    {
+        "none",
+        "normal",
+        "reverse",
+        "alternate",
+        "alternate-reverse",
+        "infinite",
+        "forwards",
+        "backwards",
+        "both",
+        "running",
+        "paused",
+        "ease",
+        "linear",
+        "ease-in",
+        "ease-out",
+        "ease-in-out",
+        "step-start",
+        "step-end",
+        "inherit",
+        "initial",
+        "unset",
+        "revert",
+        "revert-layer",
+    }
+)
+
+#: Media features accepted in ``(feature: value)`` syntax.
+_KNOWN_MEDIA_FEATURES = frozenset(
+    {
+        "width",
+        "min-width",
+        "max-width",
+        "height",
+        "min-height",
+        "max-height",
+        "device-width",
+        "min-device-width",
+        "max-device-width",
+        "device-height",
+        "min-device-height",
+        "max-device-height",
+        "aspect-ratio",
+        "min-aspect-ratio",
+        "max-aspect-ratio",
+        "device-aspect-ratio",
+        "min-device-aspect-ratio",
+        "max-device-aspect-ratio",
+        "orientation",
+        "resolution",
+        "min-resolution",
+        "max-resolution",
+        "scan",
+        "grid",
+        "update",
+        "overflow-block",
+        "overflow-inline",
+        "color",
+        "min-color",
+        "max-color",
+        "color-index",
+        "min-color-index",
+        "max-color-index",
+        "monochrome",
+        "min-monochrome",
+        "max-monochrome",
+        "color-gamut",
+        "pointer",
+        "any-pointer",
+        "hover",
+        "any-hover",
+        "prefers-color-scheme",
+        "prefers-reduced-motion",
+        "prefers-reduced-transparency",
+        "prefers-contrast",
+        "forced-colors",
+        "display-mode",
+        "dynamic-range",
+        "video-dynamic-range",
+        "scripting",
+        "inverted-colors",
+        "environment-blending",
+        "nav-controls",
+        "device-posture",
+        "horizontal-viewport-segments",
+        "vertical-viewport-segments",
+        "device-pixel-ratio",
+        "min-device-pixel-ratio",
+        "max-device-pixel-ratio",
+        "prefers-reduced-data",
+    }
+)
+
+#: Media features that require a unit on a non-zero numeric value.
+_MEDIA_LENGTH_FEATURES = frozenset(
+    {
+        "width",
+        "min-width",
+        "max-width",
+        "height",
+        "min-height",
+        "max-height",
+        "device-width",
+        "min-device-width",
+        "max-device-width",
+        "device-height",
+        "min-device-height",
+        "max-device-height",
+    }
+)
+
+_CUSTOM_PROPERTY_DEFINITION_RE = re.compile(
+    r"(?:^|[;{])\s*(--[A-Za-z_][\w-]*)\s*:",
+    re.MULTILINE,
+)
+_CUSTOM_PROPERTY_USAGE_RE = re.compile(r"\bvar\(\s*(--[A-Za-z_][\w-]*)")
+_KEYFRAMES_DEFINITION_RE = re.compile(r"@keyframes\s+([-\w]+)", re.IGNORECASE)
+_ANIMATION_DECLARATION_RE = re.compile(
+    r"(?:^|[;{])\s*(animation(?:-name)?)\s*:\s*([^;}]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_KEYFRAME_SELECTOR_RE = re.compile(
+    r"(?:^|[;{},])\s*(from|to|\d+(?:\.\d+)?%)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_MEDIA_RULE_RE = re.compile(r"@media\b([^{;]*)\{", re.IGNORECASE)
+_MEDIA_FEATURE_RE = re.compile(r"\(([^()]*)\)")
+_NUMBER_ONLY_RE = re.compile(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)")
+_IDENTIFIER_RE = re.compile(r"-?[A-Za-z_][\w-]*")
+
 
 
 class CssValidator:
@@ -592,6 +810,9 @@ class CssValidator:
         text = source[1:] if source.startswith("\ufeff") else source
         masked = _mask_css(text)
         issues, first_brace = _scan_structure(masked, text, context)
+        issues.extend(_check_custom_properties(masked, text, context))
+        issues.extend(_check_keyframes(masked, text, context))
+        issues.extend(_check_media_queries(masked, text, context))
         issues.extend(_check_references(text, context))
         issues.extend(_check_import_order(text, first_brace, context))
 
@@ -618,6 +839,38 @@ class CssValidator:
             },
         )
 
+    def validate_local(
+        self,
+        source: str,
+        context: ValidationContext | None = None,
+    ) -> list[LanguageIssue]:
+        """Return findings that are safe for one independent top-level rule."""
+        result = self.validate(source, context)
+        return [
+            issue for issue in result.issues if issue.cause not in _CSS_GLOBAL_CAUSES
+        ]
+
+    def validate_global(
+        self,
+        source: str,
+        context: ValidationContext | None = None,
+    ) -> ValidationResult:
+        """Return whole-stylesheet and structural findings."""
+        result = self.validate(source, context)
+        issues = tuple(
+            issue for issue in result.issues if issue.cause in _CSS_GLOBAL_CAUSES
+        )
+        return replace(
+            result,
+            issues=issues,
+            score=compute_score(issues),
+            summary=(
+                f"CSS structural checks reported {len(issues)} issue(s)."
+                if issues
+                else "CSS structural checks found no issues."
+            ),
+        )
+
 
 def _detection() -> Detection:
     return Detection(
@@ -635,6 +888,7 @@ class _Block:
     segment_start: int
     is_root: bool = False
     declarations: dict[str, tuple[int, int]] = field(default_factory=dict)
+    values: dict[str, str] = field(default_factory=dict)
 
 
 def _scan_structure(
@@ -711,6 +965,7 @@ def _scan_structure(
                 continue
             block = stack.pop()
             _finalize_declaration(block, index, masked, original, context, issues)
+            issues.extend(_check_block_layout(block, original, context))
             stack[-1].segment_start = index + 1
             continue
 
@@ -729,6 +984,7 @@ def _scan_structure(
 
     for block in stack[1:]:
         line, column = _line_column(original, block.open_position)
+        issues.extend(_check_block_layout(block, original, context))
         issues.append(
             _issue(
                 "critical",
@@ -795,6 +1051,7 @@ def _finalize_declaration(
 
     raw_segment = original[block.segment_start:end]
     raw_value = raw_segment[leading + colon + 1 :]
+    block.values[key] = _clean_value(raw_value)
     issues.extend(
         _check_declaration_value(
             property_name,
@@ -840,6 +1097,10 @@ def _check_declaration_value(
         return []
 
     issues: list[LanguageIssue] = []
+    if lowered in _ALIGNMENT_PROPERTIES:
+        issues.extend(
+            _check_alignment_value(lowered, value, context, line, column)
+        )
     if category in {_COLOR, _PAINT}:
         issues.extend(_check_value_colors(value, category, context, line, column))
     unit_rule = _UNIT_RULES.get(category)
@@ -862,6 +1123,277 @@ def _clean_value(raw_value: str) -> str:
     value = _COMMENT_RE.sub(" ", raw_value)
     value = _IMPORTANT_RE.sub(" ", value)
     return value.strip()
+
+
+def _check_alignment_value(
+    property_name: str,
+    value: str,
+    context: ValidationContext,
+    line: int,
+    column: int,
+) -> list[LanguageIssue]:
+    """Reject keywords that are not valid for an alignment property."""
+    allowed = (
+        _VERTICAL_ALIGN_KEYWORDS
+        if property_name == "vertical-align"
+        else _ALIGNMENT_KEYWORDS
+    )
+    for token in value.replace(",", " ").split():
+        if _IDENTIFIER_RE.fullmatch(token) is None:
+            # Lengths, percentages and functions are outside this keyword table.
+            continue
+        lowered = token.lower()
+        if lowered.startswith("-") and not lowered.startswith("--"):
+            # Vendor-prefixed keyword (for example -webkit-baseline-middle).
+            continue
+        if lowered in _GLOBAL_KEYWORDS or lowered in allowed:
+            continue
+        return [
+            _issue(
+                "medium",
+                f"Value '{token}' is not valid for the '{property_name}' property.",
+                "invalid_value",
+                context,
+                line,
+                column,
+            )
+        ]
+    return []
+
+
+def _check_block_layout(
+    block: _Block,
+    original: str,
+    context: ValidationContext,
+) -> list[LanguageIssue]:
+    """Report objectively conflicting layout declarations in one block."""
+    display = block.values.get("display", "").lower()
+    float_value = block.values.get("float", "").strip().lower()
+    if not display or not float_value or float_value == "none":
+        return []
+    display_tokens = set(display.replace(",", " ").split())
+    if not display_tokens & {"flex", "inline-flex"}:
+        return []
+    line, column = block.declarations.get("float", (None, None))
+    return [
+        _issue(
+            "medium",
+            (
+                f"'float: {float_value}' has no effect on a flex container "
+                f"(display: {display})."
+            ),
+            "conflicting_layout",
+            context,
+            line,
+            column,
+        )
+    ]
+
+
+def _check_custom_properties(
+    masked: str,
+    original: str,
+    context: ValidationContext,
+) -> list[LanguageIssue]:
+    """Report ``var(--x)`` usages whose custom property is never defined."""
+    defined = {
+        match.group(1)
+        for match in _CUSTOM_PROPERTY_DEFINITION_RE.finditer(masked)
+    }
+    issues: list[LanguageIssue] = []
+    for match in _CUSTOM_PROPERTY_USAGE_RE.finditer(masked):
+        name = match.group(1)
+        if name in defined:
+            continue
+        line, column = _line_column(original, match.start())
+        issues.append(
+            _issue(
+                "high",
+                (
+                    f"Custom property '{name}' is used but never defined in "
+                    "this document."
+                ),
+                "undefined_variable",
+                context,
+                line,
+                column,
+            )
+        )
+    return issues
+
+
+def _check_keyframes(
+    masked: str,
+    original: str,
+    context: ValidationContext,
+) -> list[LanguageIssue]:
+    """Resolve ``animation`` names and detect incomplete keyframe blocks."""
+    issues: list[LanguageIssue] = []
+    defined = {
+        match.group(1)
+        for match in _KEYFRAMES_DEFINITION_RE.finditer(masked)
+    }
+
+    for match in _ANIMATION_DECLARATION_RE.finditer(masked):
+        property_name = match.group(1).lower()
+        value = match.group(2).strip()
+        line, column = _line_column(original, match.start(1))
+        for name in _animation_names(property_name, value):
+            if name in defined or name.lower() in _ANIMATION_KEYWORDS:
+                continue
+            issues.append(
+                _issue(
+                    "medium",
+                    f"Animation '{name}' has no matching @keyframes rule.",
+                    "undefined_keyframes",
+                    context,
+                    line,
+                    column,
+                )
+            )
+
+    for match in _KEYFRAMES_DEFINITION_RE.finditer(masked):
+        name = match.group(1)
+        open_brace = masked.find("{", match.end())
+        if open_brace < 0:
+            continue
+        close_brace = _matching_brace(masked, open_brace)
+        if close_brace is None:
+            continue
+        selectors = {
+            selector.lower()
+            for selector in _KEYFRAME_SELECTOR_RE.findall(
+                masked[open_brace + 1 : close_brace]
+            )
+        }
+        has_start = "from" in selectors or "0%" in selectors
+        has_end = "to" in selectors or "100%" in selectors
+        if has_start == has_end:
+            continue
+        line, column = _line_column(original, match.start())
+        issues.append(
+            _issue(
+                "medium",
+                (
+                    f"@keyframes '{name}' defines only one of its start/end "
+                    "frames."
+                ),
+                "incomplete_keyframes",
+                context,
+                line,
+                column,
+            )
+        )
+    return issues
+
+
+def _check_media_queries(
+    masked: str,
+    original: str,
+    context: ValidationContext,
+) -> list[LanguageIssue]:
+    """Validate the objective parts of ``(feature: value)`` media queries."""
+    issues: list[LanguageIssue] = []
+    for match in _MEDIA_RULE_RE.finditer(masked):
+        line, column = _line_column(original, match.start())
+        for feature_match in _MEDIA_FEATURE_RE.finditer(match.group(1)):
+            content = feature_match.group(1).strip()
+            if ":" not in content:
+                # Range/boolean syntax is intentionally left opaque.
+                continue
+            name, _, value = content.partition(":")
+            name = name.strip().lower()
+            value = value.strip()
+            if _IDENTIFIER_RE.fullmatch(name) is None:
+                continue
+            if _is_vendor_media_feature(name):
+                continue
+            if name not in _KNOWN_MEDIA_FEATURES:
+                issues.append(
+                    _issue(
+                        "medium",
+                        f"Unknown media feature '{name}'.",
+                        "invalid_media_query",
+                        context,
+                        line,
+                        column,
+                    )
+                )
+                continue
+            if (
+                name in _MEDIA_LENGTH_FEATURES
+                and _NUMBER_ONLY_RE.fullmatch(value) is not None
+                and float(value) != 0
+            ):
+                issues.append(
+                    _issue(
+                        "medium",
+                        (
+                            f"Value '{value}' for media feature '{name}' is "
+                            "missing a unit."
+                        ),
+                        "invalid_unit",
+                        context,
+                        line,
+                        column,
+                    )
+                )
+    return issues
+
+
+def _is_vendor_media_feature(name: str) -> bool:
+    if "device-pixel-ratio" in name:
+        return True
+    return name.startswith(("-webkit-", "-moz-", "-ms-", "-o-"))
+
+
+def _animation_names(property_name: str, value: str) -> list[str]:
+    """Return the animation names referenced by one declaration value."""
+    names: list[str] = []
+    for part in _split_top_level(value):
+        if property_name == "animation-name":
+            token = part.strip()
+            if _IDENTIFIER_RE.fullmatch(token) is not None:
+                names.append(token)
+            continue
+        for token in part.split():
+            if _IDENTIFIER_RE.fullmatch(token) is None:
+                continue
+            if token.lower() in _ANIMATION_KEYWORDS:
+                continue
+            names.append(token)
+            break
+    return names
+
+
+def _split_top_level(value: str) -> list[str]:
+    """Split a CSS value on commas that are not inside functions."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for index, char in enumerate(value):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            parts.append(value[start:index])
+            start = index + 1
+    parts.append(value[start:])
+    return parts
+
+
+def _matching_brace(masked: str, open_index: int) -> int | None:
+    depth = 0
+    for index in range(open_index, len(masked)):
+        char = masked[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
 
 
 def _is_opaque_value(value: str) -> bool:

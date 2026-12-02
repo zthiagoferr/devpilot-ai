@@ -42,6 +42,26 @@ class Settings(BaseSettings):
     # bound below the commonly reported ~100 s proxy limit.
     llm_timeout_seconds: float = 90.0
     max_source_code_bytes: int = 1_000_000
+    # Source partitioning (Fase 3). Large files are analyzed in safe syntactic
+    # blocks with global line offsets instead of being truncated.
+    #
+    # * ``analysis_split_lines`` / ``analysis_split_bytes``: above either bound
+    #   ADVPL and JavaScript are split into blocks. Python, HTML and CSS stay
+    #   whole-file until the hard limit (Python needs the AST of the whole file;
+    #   HTML/CSS remain linear by default).
+    # * ``analysis_hard_lines`` / ``analysis_hard_bytes``: per-language hard
+    #   capacity. Above it a safe split is attempted; when the splitter cannot
+    #   guarantee syntactic boundaries the result is explicitly marked
+    #   ``analysis_completeness=incomplete``. Nothing is ever truncated.
+    # * ``analysis_chunk_target_lines``: preferred block size for ADVPL/JS.
+    #   The splitter only cuts on function/statement/rule boundaries, so a
+    #   block may grow up to the hard limit before that boundary.
+    analysis_chunking_enabled: bool = True
+    analysis_split_lines: int = 4_000
+    analysis_split_bytes: int = 150_000
+    analysis_hard_lines: int = 12_000
+    analysis_hard_bytes: int = 600_000
+    analysis_chunk_target_lines: int = 4_000
     github_max_files: int = 1_000
     github_max_file_bytes: int = 1_000_000
     github_max_total_bytes: int = 5_000_000
@@ -77,10 +97,44 @@ class Settings(BaseSettings):
     # The model's explanation is short prose; a larger payload is treated as an
     # unusable response instead of being persisted.
     correction_max_explanation_bytes: int = 20_000
-    # Upper bound for the "full" correction mode: one request may address at
-    # most this many issues. Larger batches are rejected with 422 instead of
-    # producing an unbounded prompt.
+    # Preferred number of issues per LLM call in ``full`` mode. A larger file
+    # is split into several batches and corrected iteratively; no target is
+    # ever discarded because of its count.
+    correction_batch_size: int = 10
+    # Historical name kept as an alias/aditive fallback: when
+    # ``correction_batch_size`` is not set explicitly, this value is used.
     correction_full_max_issues: int = 10
+    # Iterative correction (Fase 4). The engine re-validates the whole file
+    # after every batch and retries unresolved targets until this many
+    # iterations (LLM calls) or the synchronous budget is exhausted.
+    correction_max_iterations: int = 3
+    # Wall-clock budget for one synchronous ``full`` request. It stays below
+    # the documented proxy limit; when exhausted the response is ``partial``
+    # with ``remaining_targets`` instead of a proxy timeout.
+    correction_sync_budget_seconds: float = 80.0
+    # Sources above these bounds are corrected block by block (safe syntactic
+    # blocks from ``app.languages.partition``) instead of sending the whole
+    # file in one prompt. The block size is the preferred target; the splitter
+    # may grow a block until a safe boundary.
+    correction_block_threshold_lines: int = 500
+    correction_block_threshold_bytes: int = 32_000
+    # Generic alias for clients that only set a line threshold.
+    correction_block_threshold: int | None = None
+    correction_block_max_lines: int = 500
+    correction_block_max_bytes: int = 32_000
+    # Resumeable jobs (Vercel serverless: no worker, polling + advance).
+    # ``advance`` executes exactly one engine iteration and keeps an optimistic
+    # lease so two concurrent advances cannot both run.
+    correction_job_lease_seconds: float = 120.0
+    correction_job_budget_seconds: float = 80.0
+    # Absolute safety bound for the number of engine iterations (LLM calls) of
+    # ONE job across all ``advance`` calls. A job derives its own limit from the
+    # number of targets, so this only stops a pathological resume loop. Cycle
+    # detection (repeated normalized code) is the primary loop guard.
+    correction_job_max_iterations: int = 300
+    # Consecutive transient provider failures (timeout/invalid response/provider
+    # error) tolerated for the same iteration before the job is marked failed.
+    correction_job_max_transient_attempts: int = 3
     # Batch corrections (Fase D2a). One request corrects at most
     # ``correction_batch_max_files`` files, with a total payload bound. The
     # total defaults to three times the per-file limit (3 x 200 kB) and is
@@ -109,10 +163,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _derive_batch_total_bytes(self) -> "Settings":
-        """Derive the batch total from the per-file bound when unset."""
+        """Derive additive defaults from explicit legacy settings."""
         if self.correction_batch_max_total_bytes is None:
             self.correction_batch_max_total_bytes = (
                 3 * self.correction_max_source_bytes
+            )
+        # ``correction_full_max_issues`` is the historical name for the batch
+        # size. When the new field is not explicitly set, it remains the
+        # effective value (alias/aditive compatibility).
+        if "correction_batch_size" not in self.model_fields_set:
+            self.correction_batch_size = max(
+                1, int(self.correction_full_max_issues or 1)
             )
         return self
 

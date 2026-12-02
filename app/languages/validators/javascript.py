@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.languages.base import (
     Detection,
@@ -38,10 +38,14 @@ COVERAGE: dict[str, list[str]] = {
         "loops",
         "comparisons",
         "references",
+        "call_resolution",
     ],
     "limitations": [
         "No JavaScript engine is run",
-        "No module resolution; conservative reference checks; no type inference",
+        (
+            "No module resolution; conservative reference and call checks; "
+            "no type inference"
+        ),
         "Structural checks only; not a compiler",
     ],
 }
@@ -93,7 +97,13 @@ _REGEX_KEYWORDS = frozenset(
 
 
 class JavascriptValidator:
-    """Perform structural checks on JavaScript source."""
+    """Perform structural checks on JavaScript source.
+
+    ``validate_local`` covers findings that are confined to one top-level
+    statement. ``validate_global`` owns delimiter balance, unterminated
+    literals/comments, JSON-only detection and the cross-file reference check.
+    Chunked validation therefore never reports a structural cause per chunk.
+    """
 
     language = "javascript"
     coverage = COVERAGE
@@ -105,14 +115,59 @@ class JavascriptValidator:
     ) -> ValidationResult:
         """Return deterministic findings for ``source``."""
         context = context or ValidationContext()
+        local_issues = self.validate_local(source, context)
+        global_result = self.validate_global(source, context)
+        issues = _merge_issues(local_issues, global_result.issues)
+        return replace(
+            global_result,
+            issues=tuple(issues),
+            score=compute_score(issues),
+            summary=(
+                f"JavaScript structural checks reported {len(issues)} issue(s)."
+                if issues
+                else "JavaScript structural checks found no issues."
+            ),
+            metadata=dict(global_result.metadata),
+        )
+
+    def validate_local(
+        self,
+        source: str,
+        context: ValidationContext | None = None,
+    ) -> list[LanguageIssue]:
+        """Return findings that do not require the whole file."""
+        context = context or ValidationContext()
+        text = source[1:] if source.startswith("\ufeff") else source
+        if _is_json_only(text):
+            return []
+        masked, _unterminated = _mask_javascript(text)
+
+        issues: list[LanguageIssue] = []
+        issues.extend(_check_else(masked, text, context))
+        issues.extend(_check_declarations(masked, text, context))
+        issues.extend(_check_suspicious_commas(masked, text, context))
+        issues.extend(_check_debug_calls(masked, text, context))
+
+        tokens = _tokenize(text)
+        issues.extend(_check_condition_assignments(tokens, context))
+        issues.extend(_check_loop_progress(tokens, context))
+        issues.extend(_check_comparisons(tokens, context))
+        issues.sort(key=lambda item: (item.line or 0, item.column or 0))
+        return issues
+
+    def validate_global(
+        self,
+        source: str,
+        context: ValidationContext | None = None,
+    ) -> ValidationResult:
+        """Return whole-file and structural findings."""
+        context = context or ValidationContext()
         text = source[1:] if source.startswith("\ufeff") else source
         masked, unterminated = _mask_javascript(text)
 
         issues: list[LanguageIssue] = []
         for cause, message, line, column in unterminated:
-            issues.append(
-                _issue("high", message, cause, context, line, column)
-            )
+            issues.append(_issue("high", message, cause, context, line, column))
 
         if _is_json_only(text):
             issues.append(
@@ -128,17 +183,9 @@ class JavascriptValidator:
             return _result(issues, context)
 
         issues.extend(_check_delimiters(masked, text, context))
-        issues.extend(_check_else(masked, text, context))
-        issues.extend(_check_declarations(masked, text, context))
-        issues.extend(_check_suspicious_commas(masked, text, context))
-        issues.extend(_check_debug_calls(masked, text, context))
-
         tokens = _tokenize(text)
-        issues.extend(_check_condition_assignments(tokens, context))
-        issues.extend(_check_loop_progress(tokens, context))
-        issues.extend(_check_comparisons(tokens, context))
+        issues.extend(_check_undeclared_calls(tokens, context))
         issues.extend(_check_undeclared_references(tokens, context))
-
         return _result(issues, context)
 
 
@@ -167,6 +214,24 @@ def _result(issues: list[LanguageIssue], context: ValidationContext) -> Validati
             "coverage": dict(COVERAGE),
         },
     )
+
+
+def _merge_issues(
+    local: list[LanguageIssue],
+    global_issues: tuple[LanguageIssue, ...],
+) -> list[LanguageIssue]:
+    """Merge local and global findings without duplicating one occurrence."""
+    merged: dict[tuple[object, ...], LanguageIssue] = {}
+    for issue in (*local, *global_issues):
+        key = (
+            issue.cause,
+            issue.line,
+            issue.column,
+            issue.message,
+            issue.severity,
+        )
+        merged.setdefault(key, issue)
+    return sorted(merged.values(), key=lambda item: (item.line or 0, item.column or 0))
 
 
 def _detection() -> Detection:
@@ -674,6 +739,7 @@ _SEVERITY_LOOP_WITHOUT_PROGRESS = "medium"
 _SEVERITY_SUSPICIOUS_EQUALITY = "low"
 _SEVERITY_NAN_COMPARISON = "medium"
 _SEVERITY_UNDECLARED_REFERENCE = "medium"
+_SEVERITY_UNDECLARED_FUNCTION = "high"
 
 
 def _tokenize(source: str) -> list[_Token]:
@@ -1213,8 +1279,12 @@ def _declared_names(tokens: list[_Token]) -> tuple[set[str], bool]:
             elif following.kind == "identifier":
                 declared.add(following.value)
         elif token.value in {"function", "class"}:
-            if following is not None and following.kind == "identifier":
-                declared.add(following.value)
+            cursor = index + 1
+            if cursor < len(tokens) and tokens[cursor].value == "*":
+                # ``function* name`` (generator) binds the name after the star.
+                cursor += 1
+            if cursor < len(tokens) and tokens[cursor].kind == "identifier":
+                declared.add(tokens[cursor].value)
         elif token.value == "import":
             cursor = index + 1
             while cursor < len(tokens) and tokens[cursor].value not in {
@@ -1326,6 +1396,76 @@ def _identifiers_between(
     return names
 
 
+def _check_undeclared_calls(
+    tokens: list[_Token],
+    context: ValidationContext,
+) -> list[LanguageIssue]:
+    """Report calls to names that are never declared in the file.
+
+    Methods (``obj.foo()``), known host globals, and names bound anywhere in
+    the file are ignored. A function declared after its use is still declared
+    (hoisting), so it is never reported. Destructuring disables the check for
+    the same conservative reason as the reference check.
+    """
+    declared, has_destructuring = _declared_names(tokens)
+    if has_destructuring:
+        return []
+
+    issues: list[LanguageIssue] = []
+    seen: set[str] = set()
+    for index, token in enumerate(tokens):
+        if token.kind != "identifier" or token.value in seen:
+            continue
+        name = token.value
+        if name in _JS_KEYWORDS or name in _JS_GLOBALS or name in declared:
+            continue
+        if name in _CONTEXTUAL_KEYWORDS:
+            continue
+        if not _is_call_target(tokens, index):
+            continue
+        seen.add(name)
+        issues.append(
+            _issue(
+                _SEVERITY_UNDECLARED_FUNCTION,
+                (
+                    f"Function '{name}' is called but is never declared in "
+                    "this file and is not a known global."
+                ),
+                "undeclared_function",
+                context,
+                token.line,
+                token.column,
+            )
+        )
+    return issues
+
+
+def _is_call_target(tokens: list[_Token], index: int) -> bool:
+    """Return ``True`` when ``tokens[index]`` is a free function call."""
+    if index + 1 >= len(tokens) or tokens[index + 1].value != "(":
+        return False
+    previous = tokens[index - 1] if index > 0 else None
+    if previous is not None and previous.value in {
+        ".",
+        "?.",
+        "#",
+        "function",
+        "class",
+        "import",
+    }:
+        return False
+    close_index = _matching_delimiter(tokens, index + 1)
+    if close_index is not None and close_index + 1 < len(tokens):
+        if tokens[close_index + 1].value == "{":
+            # ``name(...) { ... }`` is a method definition, not a call.
+            if previous is not None and (
+                previous.value in {"{", "}", ",", ";"}
+                or previous.value in _METHOD_PREFIXES
+            ):
+                return False
+    return True
+
+
 def _check_undeclared_references(
     tokens: list[_Token],
     context: ValidationContext,
@@ -1350,6 +1490,10 @@ def _check_undeclared_references(
         if name in _JS_KEYWORDS or name in _JS_GLOBALS or name in declared:
             continue
         if name in _CONTEXTUAL_KEYWORDS:
+            continue
+        if _is_call_target(tokens, index):
+            # Free calls are reported by ``_check_undeclared_calls`` with the
+            # more precise ``undeclared_function`` rule.
             continue
         seen.add(name)
         if not _is_read_position(tokens, index):

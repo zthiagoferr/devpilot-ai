@@ -19,7 +19,11 @@ from app.api.analysis import get_analysis_repository
 from app.api.deps import get_optional_user, require_user
 from app.core.auth import VerifiedUser
 from app.core.config import Settings, get_settings
-from app.db.repositories import AnalysisRepository, CorrectionRepository
+from app.db.repositories import (
+    AnalysisRepository,
+    CorrectionJobRepository,
+    CorrectionRepository,
+)
 from app.db.session import get_db_session
 from app.languages.base import UnsupportedLanguageError
 from app.llm.factory import create_llm_provider
@@ -28,15 +32,19 @@ from app.schemas.correction import (
     CorrectionBatchResponse,
     CorrectionCreate,
     CorrectionDecision,
+    CorrectionJobInfo,
     CorrectionResponse,
 )
 from app.services.correction_batch_service import CorrectionBatchService
+from app.services.correction_job_service import CorrectionJobService
 from app.services.correction_errors import (
     CorrectionBatchInvalidPathError,
     CorrectionBatchTooLargeError,
     CorrectionBatchTooManyFilesError,
     CorrectionBatchUnsupportedFileError,
     CorrectionInvalidResponseError,
+    CorrectionJobConflictError,
+    CorrectionJobNotFoundError,
     CorrectionNoIssuesError,
     CorrectionNotFoundError,
     CorrectionProviderError,
@@ -117,6 +125,19 @@ async def get_correction_batch_service(
     # The same request session used by the repositories: the batch commits
     # after each completed file so a later persistence failure preserves them.
     return CorrectionBatchService(service, session=session, settings=settings)
+
+
+async def get_correction_job_service(
+    service: CorrectionService = Depends(get_correction_service),
+    settings: Settings = Depends(get_settings),
+    session: AsyncSession = Depends(get_db_session),
+) -> CorrectionJobService:
+    return CorrectionJobService(
+        CorrectionJobRepository(session),
+        service,
+        session=session,
+        settings=settings,
+    )
 
 
 @router.post("", response_model=CorrectionResponse, status_code=201)
@@ -248,6 +269,79 @@ async def list_corrections(
         raise HTTPException(status_code=404, detail=str(exc)) from None
 
     return [serialize_correction(correction) for correction in corrections]
+
+
+# --------------------------------------------------------------- jobs (D1/R4)
+# Static routes must be declared before ``/{correction_id}`` so "full" is not
+# parsed as a UUID path parameter.
+@router.post(
+    "/full/jobs",
+    response_model=CorrectionJobInfo,
+    status_code=202,
+)
+async def create_correction_job(
+    request: CorrectionCreate,
+    service: CorrectionJobService = Depends(get_correction_job_service),
+    user: VerifiedUser = Depends(require_user),
+) -> CorrectionJobInfo:
+    """Create a resumeable full-correction job (no provider call yet)."""
+    try:
+        job = await service.create_job(request, user_id=user.uid)
+    except UnsupportedLanguageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except CorrectionNoIssuesError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except CorrectionSourceTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from None
+    except CorrectionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except CorrectionJobNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except CorrectionUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    return service.describe(job)
+
+
+@router.get(
+    "/full/jobs/{job_id}",
+    response_model=CorrectionJobInfo,
+)
+async def get_correction_job(
+    job_id: UUID,
+    service: CorrectionJobService = Depends(get_correction_job_service),
+    user: VerifiedUser = Depends(require_user),
+) -> CorrectionJobInfo:
+    """Read job progress only; this endpoint never calls the provider."""
+    try:
+        job = await service.get(job_id, user_id=user.uid)
+    except CorrectionJobNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    return service.describe(job)
+
+
+@router.post(
+    "/full/jobs/{job_id}/advance",
+    response_model=CorrectionJobInfo,
+)
+async def advance_correction_job(
+    job_id: UUID,
+    service: CorrectionJobService = Depends(get_correction_job_service),
+    user: VerifiedUser = Depends(require_user),
+) -> CorrectionJobInfo:
+    """Execute exactly one engine iteration of a job.
+
+    A concurrent advance holds the lease and gets ``409``. An expired lease is
+    retaken and the job resumes from the persisted ``current_code``/``remaining``.
+    """
+    try:
+        job = await service.advance(job_id, user_id=user.uid)
+    except CorrectionJobNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except CorrectionJobConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except CorrectionUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    return service.describe(job)
 
 
 @router.get("/{correction_id}", response_model=CorrectionResponse)

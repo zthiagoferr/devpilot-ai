@@ -41,6 +41,10 @@ class CorrectionIssueRef(BaseModel):
     rule_id: str | None = Field(default=None, max_length=100)
     code: str | None = Field(default=None, max_length=100)
     cause: str | None = Field(default=None, max_length=100)
+    # Additive canonical identity. Clients that send it get position-insensitive
+    # matching; legacy requests without it keep the historical fallback.
+    base_id: str | None = Field(default=None, max_length=64)
+    id: str | None = Field(default=None, max_length=64)
 
 
 def _issue_signature(issue: CorrectionIssueRef) -> tuple[str, str, str, int | None]:
@@ -49,7 +53,15 @@ def _issue_signature(issue: CorrectionIssueRef) -> tuple[str, str, str, int | No
     ``rule_id``, ``cause``, and ``message`` are compared case-insensitively
     without surrounding/excess whitespace. The line keeps distinct occurrences
     of the same finding (two images without ``alt``) as separate targets.
+
+    A canonical ``id`` (which already encodes the occurrence) is the strongest
+    identity: it keeps occurrences that have no line from collapsing into one.
+    A ``base_id`` replaces the textual keys, still combined with the line.
     """
+    if issue.id:
+        return (f"id:{issue.id}", "", "", None)
+    if issue.base_id:
+        return (f"base:{issue.base_id}", "", "", issue.line)
     return (
         " ".join((issue.rule_id or "").lower().split()),
         " ".join((issue.cause or "").lower().split()),
@@ -88,12 +100,13 @@ class CorrectionCreate(BaseModel):
     """Request body for one AI correction attempt.
 
     ``mode='single'`` (the historical behaviour) requires exactly one ``issue``.
-    ``mode='full'`` corrects every issue of the file in one pass: the caller may
-    send ``issues`` explicitly, send a single ``issue`` (merged into the list
-    for convenience), or send neither and let the backend derive the targets
-    from the deterministic baseline validation. Repeated targets (same
-    ``rule_id``/``cause``/``message`` and line) are removed before the request
-    reaches the service so the same problem is never corrected twice.
+    ``mode='full'`` corrects every issue of the file in bounded, iteratively
+    verified batches: the caller may send ``issues`` explicitly, send a single
+    ``issue`` (merged into the list for convenience), or send neither and let
+    the backend derive the targets from the deterministic baseline validation.
+    Repeated targets (same ``rule_id``/``cause``/``message`` and line) are
+    removed before the request reaches the service so the same problem is never
+    corrected twice. The number of targets is not a rejection criterion.
     """
 
     analysis_id: UUID | None = None
@@ -207,7 +220,13 @@ class PostValidationInfo(BaseModel):
     ``issues_new``/``issues_warnings`` split the findings introduced by the
     correction into relevant (critical/high/medium) and low/info observations.
     An unverified TOTVS/Protheus identifier is a safety signal, so it is kept
-    in ``issues_new`` even though its severity is low.
+    in ``issues_new`` even though its severity is low. ``issues_new`` also keeps
+    findings from a block whose correction was reverted: the current file no
+    longer contains them, but they document why the attempt was rejected.
+
+    Fase 4 adds the aggregated final status, the iteration summary, the
+    explicitly remaining targets and the per-diagnostic state map. They are all
+    optional so stored payloads from previous phases keep validating.
     """
 
     status: Literal["passed", "failed", "not_run"] = "not_run"
@@ -218,10 +237,78 @@ class PostValidationInfo(BaseModel):
     issues_remaining: list[AnalysisIssue] = Field(default_factory=list)
     issues_new: list[AnalysisIssue] = Field(default_factory=list)
     issues_warnings: list[AnalysisIssue] = Field(default_factory=list)
+    final_status: Literal["complete", "partial", "blocked", "failed"] | None = None
+    final_reason: str | None = None
+    iterations: list["CorrectionIteration"] = Field(default_factory=list)
+    remaining_targets: list[AnalysisIssue] = Field(default_factory=list)
+    diagnostic_states: dict[str, str] = Field(default_factory=dict)
+    job: "CorrectionJobInfo | None" = None
+
+
+class CorrectionIteration(BaseModel):
+    """One engine iteration: one batch/block call and its verification."""
+
+    iteration: int = Field(ge=0)
+    batch: int | None = None
+    block: str | None = None
+    block_start_line: int | None = None
+    block_end_line: int | None = None
+    target_ids: list[str] = Field(default_factory=list)
+    states: dict[str, str] = Field(default_factory=dict)
+    corrected: int = 0
+    not_corrected: int = 0
+    not_verifiable: int = 0
+    regressed: int = 0
+    new_issues: int = 0
+    reverted: bool = False
+    reason: str | None = None
+    elapsed_ms: int = 0
+
+
+class CorrectionJobProgress(BaseModel):
+    """Read-only progress of a resumeable correction job."""
+
+    iteration: int = 0
+    max_iterations: int = 0
+    file: str | None = None
+    block: str | None = None
+    block_start_line: int | None = None
+    block_end_line: int | None = None
+    state: str = "queued"
+    next_action: Literal["advance", "complete", "failed", "blocked"] = "advance"
+    remaining_targets: int = 0
+    completed_targets: int = 0
+
+
+class CorrectionJobInfo(BaseModel):
+    """Representation of a persisted resumeable correction job."""
+
+    id: UUID
+    job_id: UUID | None = None
+    analysis_id: UUID | None = None
+    status: Literal["queued", "running", "complete", "partial", "blocked", "failed"]
+    language: str
+    file: str | None = None
+    iteration: int = 0
+    max_iterations: int = 0
+    budget_seconds: float = 0.0
+    final_status: Literal["complete", "partial", "blocked", "failed"] | None = None
+    last_error_code: str | None = None
+    progress: CorrectionJobProgress = Field(default_factory=CorrectionJobProgress)
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CorrectionResponse(BaseModel):
-    """Representation of a persisted correction."""
+    """Representation of a persisted correction.
+
+    The top-level ``final_status``/``iterations``/count fields are additive
+    mirrors of ``post_validation`` so clients using the full mode can read the
+    outcome without parsing the nested payload. They stay optional and are
+    populated by :func:`app.services.correction_service.serialize_correction`.
+    """
 
     id: UUID
     analysis_id: UUID | None = None
@@ -239,6 +326,15 @@ class CorrectionResponse(BaseModel):
     protheus_version: str | None = None
     created_at: datetime
     decided_at: datetime | None = None
+    final_status: Literal["complete", "partial", "blocked", "failed"] | None = None
+    final_reason: str | None = None
+    iterations: list[CorrectionIteration] = Field(default_factory=list)
+    issues_resolved: list[AnalysisIssue] = Field(default_factory=list)
+    issues_remaining: list[AnalysisIssue] = Field(default_factory=list)
+    issues_new: list[AnalysisIssue] = Field(default_factory=list)
+    remaining_targets: list[AnalysisIssue] = Field(default_factory=list)
+    diagnostic_states: dict[str, str] = Field(default_factory=dict)
+    job: CorrectionJobInfo | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -299,3 +395,8 @@ class CorrectionDecision(BaseModel):
     """Approve or reject a pending correction."""
 
     status: Literal["approved", "rejected"]
+
+
+# Resolve the forward references introduced by the Fase-4 additive models.
+PostValidationInfo.model_rebuild()
+CorrectionResponse.model_rebuild()

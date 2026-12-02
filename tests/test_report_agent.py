@@ -41,6 +41,10 @@ async def test_report_agent_consolidates_results() -> None:
 
     assert result["agent"] == "report_agent"
     assert result["project_name"] == "devpilot-ai"
-    assert result["overall_score"] == 75
+    # The score now comes from the primary code analyzer instead of averaging
+    # documentation/test scores.
+    assert result["overall_score"] == 100
     assert result["total_issues"] == 2
+    assert result["total_issues"] == len(result["issues"])
+    assert result["issue_counts"]["total"] == result["total_issues"]
     assert len(result["analyses"]) == 3

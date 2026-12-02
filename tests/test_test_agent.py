@@ -40,7 +40,11 @@ async def test_test_agent_warns_when_no_tests_exist() -> None:
     assert result["agent"] == "test_agent"
     assert result["score"] == 75
     assert len(result["issues"]) == 1
-    assert result["issues"][0]["severity"] == "warning"
+    issue = result["issues"][0]
+    assert issue["severity"] == "warning"
+    assert issue["cause"] == "no_tests"
+    assert issue["rule_id"] == "TEST-NO_TESTS"
+    assert issue["kind"] == "recommendation"
 
 
 @pytest.mark.asyncio
@@ -59,6 +63,7 @@ async def test_test_agent_detects_invalid_syntax() -> None:
     assert result["issues"][0]["severity"] == "critical"
     issue = result["issues"][0]
     assert issue["cause"] == "python_syntax"
-    assert issue["rule_id"] == "python_syntax_error"
+    assert issue["rule_id"] == "PY-PYTHON_SYNTAX"
+    assert issue["kind"] == "error"
     assert issue["column"] == 17
     assert "line" in issue

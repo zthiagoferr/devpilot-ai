@@ -296,6 +296,94 @@ describe('IssueListComponent (full correction)', () => {
     expect(element.textContent).not.toContain('the limit is 10');
   });
 
+  function createWith(
+    issues: readonly AnalysisIssue[],
+    issueCounts: {
+      readonly total: number;
+      readonly errors: number;
+      readonly recommendations: number;
+    } | null,
+  ): ComponentFixture<IssueListComponent> {
+    const fixture = TestBed.createComponent(IssueListComponent);
+    fixture.componentRef.setInput('issues', issues);
+    fixture.componentRef.setInput('issueCounts', issueCounts);
+    fixture.componentRef.setInput('source', SOURCE);
+    fixture.componentRef.setInput('language', 'html');
+    fixture.componentRef.setInput('file', 'index.html');
+    fixture.componentRef.setInput('analysisId', 'analysis-1');
+    fixture.componentRef.setInput('authenticated', false);
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  const ERROR_ISSUE: AnalysisIssue = {
+    id: 'diag-error-1',
+    message: 'Erro canônico',
+    severity: 'high',
+    kind: 'error',
+    state: 'detected',
+    line: 5,
+    language: 'html',
+  };
+
+  const RECOMMENDATION_ISSUE: AnalysisIssue = {
+    id: 'diag-rec-1',
+    message: 'Recomendação canônica',
+    severity: 'low',
+    kind: 'recommendation',
+    state: 'corrected',
+    line: 6,
+    language: 'html',
+  };
+
+  it('filters errors and recommendations using the canonical counts', () => {
+    const fixture = createWith([ERROR_ISSUE, RECOMMENDATION_ISSUE], {
+      total: 2,
+      errors: 1,
+      recommendations: 1,
+    });
+    const element = fixture.nativeElement as HTMLElement;
+
+    const filters = Array.from(
+      element.querySelectorAll<HTMLButtonElement>('.issue-list__filter'),
+    );
+    expect(filters.map((button) => (button.textContent ?? '').trim())).toEqual([
+      'Todos (2)',
+      'Erros (1)',
+      'Recomendações (1)',
+    ]);
+
+    filters[1]?.click();
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Erro canônico');
+    expect(element.textContent).not.toContain('Recomendação canônica');
+
+    filters[2]?.click();
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Recomendação canônica');
+    expect(element.textContent).not.toContain('Erro canônico');
+  });
+
+  it('labels the canonical totals even when the list was trimmed', () => {
+    const element = createWith([ERROR_ISSUE], {
+      total: 3,
+      errors: 2,
+      recommendations: 1,
+    }).nativeElement as HTMLElement;
+
+    expect(element.textContent).toContain('Todos (3)');
+    expect(element.textContent).toContain('Erros (2)');
+    expect(element.textContent).toContain('Recomendações (1)');
+  });
+
+  it('shows the lifecycle state badge of every diagnostic', () => {
+    const element = createWith([ERROR_ISSUE, RECOMMENDATION_ISSUE], null)
+      .nativeElement as HTMLElement;
+
+    expect(element.textContent).toContain('Detectado');
+    expect(element.textContent).toContain('Corrigido');
+  });
+
   it('explains a safety rejection (HTTP 422) in PT-BR', async () => {
     createCorrection.mockRejectedValue(
       new ApiError(

@@ -51,6 +51,11 @@ class TestAgent(BaseAgent):
                     "severity": "warning",
                     "message": "No test functions were found.",
                     "line": None,
+                    "cause": "no_tests",
+                    "rule_id": "TEST-NO_TESTS",
+                    # Missing tests are an improvement opportunity; they must
+                    # never be counted as a blocking code error.
+                    "kind": "recommendation",
                 }
             )
 
@@ -60,6 +65,9 @@ class TestAgent(BaseAgent):
                     "severity": "warning",
                     "message": "Test functions exist but no assert statements were found.",
                     "line": None,
+                    "cause": "tests_without_assertions",
+                    "rule_id": "TEST-NO_ASSERTIONS",
+                    "kind": "recommendation",
                 }
             )
 

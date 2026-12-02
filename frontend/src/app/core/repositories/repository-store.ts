@@ -2,7 +2,13 @@ import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core'
 
 import { ApiClient, isAbortError } from '../api/api-client';
 import { isApiError } from '../api/api-error.mapper';
-import { AnalysisLanguage, ProtheusAppsJson, Relations, RepositoryFile } from '../api/api.types';
+import {
+  AnalysisLanguage,
+  ProtheusAppsJson,
+  Relations,
+  RepositoryFile,
+  RepositorySkippedFile,
+} from '../api/api.types';
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 
@@ -128,6 +134,9 @@ export class RepositoryStore {
   readonly relations = signal<Relations | null>(null);
   readonly protheus = signal<ProtheusAppsJson | null>(null);
   readonly languageFilter = signal('all');
+  /** Eligible files omitted by the load (size/budget/availability), with reason. */
+  readonly skipped = signal<readonly RepositorySkippedFile[]>([]);
+  readonly skippedCount = signal(0);
   /** Issue count of the file just analyzed, keyed by repository path. */
   readonly issueCounts = signal<Readonly<Record<string, number>>>({});
   /** Paths checked for the batch correction, preserving the click order. */
@@ -257,6 +266,11 @@ export class RepositoryStore {
       this.treeComplete.set(payload.tree_complete === true);
       this.relations.set(payload.relations ?? null);
       this.protheus.set(payload.protheus ?? null);
+      const skipped = payload.skipped ?? [];
+      this.skipped.set(skipped);
+      this.skippedCount.set(
+        typeof payload.skipped_count === 'number' ? payload.skipped_count : skipped.length,
+      );
 
       if (files.length === 0) {
         this.message.set(payload.message ?? EMPTY_MESSAGE);
@@ -279,6 +293,8 @@ export class RepositoryStore {
       this.treeComplete.set(false);
       this.relations.set(null);
       this.protheus.set(null);
+      this.skipped.set([]);
+      this.skippedCount.set(0);
       this.message.set(null);
       this.selectedPath.set('');
       this.state.set('error');
@@ -370,6 +386,8 @@ export class RepositoryStore {
     this.treeComplete.set(false);
     this.relations.set(null);
     this.protheus.set(null);
+    this.skipped.set([]);
+    this.skippedCount.set(0);
     this.languageFilter.set('all');
     this.issueCounts.set({});
     this.selectedCorrectionPaths.set([]);
@@ -386,6 +404,8 @@ export class RepositoryStore {
     this.treeComplete.set(false);
     this.relations.set(null);
     this.protheus.set(null);
+    this.skipped.set([]);
+    this.skippedCount.set(0);
     this.languageFilter.set('all');
     this.issueCounts.set({});
     this.selectedCorrectionPaths.set([]);

@@ -10,5 +10,6 @@ export function toIssueRef(issue: AnalysisIssue): CorrectionIssueRef {
     ...(issue.rule_id ? { rule_id: issue.rule_id } : {}),
     ...(issue.code ? { code: issue.code } : {}),
     ...(issue.cause ? { cause: issue.cause } : {}),
+    ...(issue.id ? { id: issue.id } : {}),
   };
 }

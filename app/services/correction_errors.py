@@ -91,6 +91,14 @@ class CorrectionStateError(ValueError):
     """Raised when a decision is invalid for the current correction state."""
 
 
+class CorrectionJobConflictError(RuntimeError):
+    """Raised when another advance currently owns the job lease."""
+
+
+class CorrectionJobNotFoundError(LookupError):
+    """Raised when a job is not visible to the caller."""
+
+
 class CorrectionProviderError(RuntimeError):
     """Raised when the AI provider fails."""
 

@@ -576,6 +576,95 @@ describe('RepositoryAnalysisComponent', () => {
     expect(element.textContent).toContain('problemas não analisados');
   });
 
+  it('shows omitted files and sends them in the repository context', async () => {
+    loadRepository.mockResolvedValue({
+      ...PAYLOAD,
+      skipped: [
+        { path: 'src/huge.py', reason: 'source_too_large' },
+        { path: 'src/missing.py', reason: 'unavailable' },
+      ],
+      skipped_count: 2,
+    });
+    const fixture = TestBed.createComponent(RepositoryAnalysisComponent);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+
+    await loadRepositoryFiles(fixture, element, {
+      ...PAYLOAD,
+      skipped: [
+        { path: 'src/huge.py', reason: 'source_too_large' },
+        { path: 'src/missing.py', reason: 'unavailable' },
+      ],
+      skipped_count: 2,
+    });
+
+    expect(element.textContent).toContain('Arquivos omitidos (2)');
+    expect(element.textContent).toContain('src/huge.py');
+    expect(element.textContent).toContain('Motivo: source_too_large');
+    expect(element.textContent).toContain('src/missing.py');
+    expect(element.textContent).toContain('Motivo: unavailable');
+
+    const project = inputByLabel(element, 'Nome do projeto');
+    project.value = 'Sample';
+    project.dispatchEvent(new Event('input', { bubbles: true }));
+    const fileSelect = selectById(element, 'repository-file');
+    if (fileSelect !== null) {
+      fileSelect.value = 'src/sample.py';
+      fileSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    fixture.detectChanges();
+    element.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    await settle(fixture);
+
+    expect(createAnalysis).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository_context: expect.objectContaining({
+          omitted_files: [
+            { path: 'src/huge.py', reason: 'source_too_large' },
+            { path: 'src/missing.py', reason: 'unavailable' },
+          ],
+        }),
+      }),
+    );
+  });
+
+  it('shows incomplete-analysis reasons and the canonical issue count', async () => {
+    createAnalysis.mockResolvedValue({
+      ...ANALYSIS,
+      result: {
+        score: 70,
+        issues: [
+          { message: 'print', severity: 'low', line: 1 },
+          { message: 'espaçamento', severity: 'low', line: 2 },
+        ],
+        issue_counts: { total: 5, errors: 3, recommendations: 2 },
+        analysis_completeness: 'incomplete',
+        completeness_reasons: ['source_truncated'],
+        summary: 'ok',
+      },
+    });
+    const fixture = TestBed.createComponent(RepositoryAnalysisComponent);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+
+    await loadRepositoryFiles(fixture, element);
+    const project = inputByLabel(element, 'Nome do projeto');
+    project.value = 'Sample';
+    project.dispatchEvent(new Event('input', { bubbles: true }));
+    const fileSelect = selectById(element, 'repository-file');
+    if (fileSelect !== null) {
+      fileSelect.value = 'src/sample.py';
+      fileSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    fixture.detectChanges();
+    element.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    await settle(fixture);
+
+    expect(element.textContent).toContain('5 problemas conhecidos');
+    expect(element.textContent).toContain('Análise incompleta');
+    expect(element.textContent).toContain('parte do código-fonte não foi analisada');
+  });
+
   it('links the batch to the analysis and its known issues when authenticated', async () => {
     createAnalysis.mockResolvedValue({
       ...ANALYSIS,

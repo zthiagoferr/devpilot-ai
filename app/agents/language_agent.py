@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.base import BaseAgent
+from app.diagnostics.aggregate import aggregate
 from app.languages.base import (
     Detection,
     ValidationContext,
@@ -29,6 +30,34 @@ _REPORT_ANALYSIS_FIELDS: tuple[str, ...] = (
     "language",
     "validation_skipped",
 )
+
+#: Validation metadata that must travel with the analysis so the service can
+#: derive completeness and diagnostics without re-running the validator.
+_ANALYSIS_METADATA_FIELDS: tuple[str, ...] = (
+    "chunked",
+    "chunks",
+    "failed_chunks",
+    "line_count",
+    "analyzed_bytes",
+    "source_truncated",
+    "unsplittable",
+    "unsplittable_reason",
+    "checks_disabled",
+    "analysis_completeness",
+    "completeness_reasons",
+    "limits",
+)
+
+
+def _analysis_metadata(metadata: Any) -> dict[str, Any]:
+    """Return the additive analysis metadata exposed to the service layer."""
+    if not isinstance(metadata, dict):
+        return {}
+    return {
+        key: metadata[key]
+        for key in _ANALYSIS_METADATA_FIELDS
+        if key in metadata
+    }
 
 
 def _as_text(value: Any) -> str:
@@ -139,6 +168,14 @@ class LanguageCodeAgent(BaseAgent):
 
         validator = result.metadata.get("validator")
         coverage = result.metadata.get("coverage")
+        # Canonicalize before returning: every issue carries rule_id/kind/id,
+        # provenance and occurrence so consumers never have to rebuild the
+        # identity.
+        issues = aggregate(
+            [issue.as_dict() for issue in result.issues],
+            default_language=result.language,
+            provenance=(self.name,),
+        ).issues
         payload: dict[str, Any] = {
             "agent": self.name,
             "project_name": str(context.get("project_name") or ""),
@@ -146,7 +183,7 @@ class LanguageCodeAgent(BaseAgent):
             "score_status": normalize_score_status(
                 result.metadata.get("score_status")
             ),
-            "issues": [issue.as_dict() for issue in result.issues],
+            "issues": issues,
             "summary": str(result.summary or ""),
             "language": result.language,
             "language_source": result.detection.source,
@@ -158,6 +195,9 @@ class LanguageCodeAgent(BaseAgent):
             "validation_skipped": bool(
                 result.metadata.get("validation_skipped", False)
             ),
+            # Additive: chunking/coverage metadata used to derive
+            # ``analysis_completeness`` and ``diagnostics`` in the service.
+            "analysis_metadata": _analysis_metadata(result.metadata),
         }
         requested_task = context.get("requested_task")
         if isinstance(requested_task, str) and requested_task:
@@ -201,6 +241,11 @@ class LanguageReportAgent(BaseAgent):
             "analyses": analyses,
             "coverage": {
                 analysis["language"]: _coverage_entry(analysis),
+            },
+            # Additive: per-language chunking/analysis metadata. The fixed
+            # ``analyses[language]`` contract stays unchanged.
+            "analysis_metadata": {
+                analysis["language"]: analysis.get("analysis_metadata") or {},
             },
             "summary": (
                 f"Analysis completed with an overall score of "

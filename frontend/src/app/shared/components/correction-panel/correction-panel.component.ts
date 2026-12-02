@@ -17,6 +17,9 @@ import {
   AnalysisIssue,
   Correction,
   CorrectionCreate,
+  CorrectionFinalStatus,
+  CorrectionIteration,
+  CorrectionJobInfo,
   CorrectionMode,
   CorrectionStatus,
   PostValidation,
@@ -32,6 +35,7 @@ import {
   ADVPL_DISCLAIMER,
   causeLabel,
   issueLocation,
+  issueStateBadge,
   severityLabel,
   severityTone,
 } from '../issue-list/issue-presentation';
@@ -56,6 +60,23 @@ interface ValidationPresentation {
   readonly warnings: readonly AnalysisIssue[];
 }
 
+interface FinalPresentation {
+  readonly label: string;
+  readonly tone: BadgeTone;
+  readonly reason: string | null;
+  readonly iterations: readonly CorrectionIteration[];
+  readonly resolvedCount: number;
+  readonly remainingCount: number;
+  readonly newCount: number;
+  readonly remainingTargets: readonly AnalysisIssue[];
+}
+
+interface JobPresentation {
+  readonly label: string;
+  readonly tone: BadgeTone;
+  readonly message: string;
+}
+
 const DECISION_LABELS: Readonly<Record<CorrectionStatus, string>> = {
   pending: 'Aguardando decisão',
   approved: 'Aprovada',
@@ -67,6 +88,55 @@ const DECISION_TONES: Readonly<Record<CorrectionStatus, BadgeTone>> = {
   approved: 'success',
   rejected: 'danger',
 };
+
+const FINAL_STATUS_LABELS: Readonly<Record<CorrectionFinalStatus, string>> = {
+  complete: 'Completo',
+  partial: 'Parcial',
+  blocked: 'Bloqueado',
+  failed: 'Falha',
+};
+
+const FINAL_STATUS_TONES: Readonly<Record<CorrectionFinalStatus, BadgeTone>> = {
+  complete: 'success',
+  partial: 'warning',
+  blocked: 'danger',
+  failed: 'danger',
+};
+
+const FINAL_REASON_LABELS: Readonly<Record<string, string>> = {
+  budget: 'orçamento de tempo esgotado antes de concluir os alvos',
+  cycle: 'a correção entrou em ciclo (o código voltou a um estado anterior)',
+  no_validator: 'nenhum validador local disponível para esta linguagem',
+  regression: 'uma regressão introduzida pela correção foi revertida',
+};
+
+const JOB_STATUS_LABELS: Readonly<Record<string, string>> = {
+  queued: 'Aguardando',
+  running: 'Em execução',
+  complete: 'Completo',
+  partial: 'Parcial',
+  blocked: 'Bloqueado',
+  failed: 'Falha',
+};
+
+const JOB_STATUS_TONES: Readonly<Record<string, BadgeTone>> = {
+  queued: 'warning',
+  running: 'info',
+  complete: 'success',
+  partial: 'warning',
+  blocked: 'danger',
+  failed: 'danger',
+};
+
+const JOB_NEXT_ACTION_LABELS: Readonly<Record<string, string>> = {
+  advance: 'executar a próxima etapa',
+  complete: 'concluído',
+  failed: 'falhou',
+  blocked: 'bloqueado',
+};
+
+/** Upper bound of the client polling loop; the backend also caps iterations. */
+const MAX_JOB_ADVANCES = 25;
 
 /**
  * Requests and presents one AI correction for a heuristic issue.
@@ -122,6 +192,8 @@ export class CorrectionPanelComponent {
   protected readonly decisionInFlight = signal<'approved' | 'rejected' | null>(null);
   protected readonly status = signal<PanelStatus | null>(null);
   protected readonly copied = signal(false);
+  protected readonly job = signal<CorrectionJobInfo | null>(null);
+  protected readonly jobBusy = signal(false);
 
   protected readonly headingId = `${this.panelId}-heading`;
   protected readonly validationLabelId = `${this.panelId}-validation`;
@@ -160,6 +232,8 @@ export class CorrectionPanelComponent {
       this.correction.set(null);
       this.status.set(null);
       this.copied.set(false);
+      this.job.set(null);
+      this.jobBusy.set(false);
       this.requesting.set(false);
       this.deciding.set(false);
       this.decisionInFlight.set(null);
@@ -199,7 +273,8 @@ export class CorrectionPanelComponent {
     () =>
       this.source().trim() !== '' &&
       this.includedCount() > 0 &&
-      !this.requesting(),
+      !this.requesting() &&
+      !this.jobBusy(),
   );
 
   protected readonly canDecide = computed(
@@ -226,6 +301,57 @@ export class CorrectionPanelComponent {
     return validationPresentation(postValidation);
   });
 
+  protected readonly finalResult = computed<FinalPresentation | null>(() => {
+    const correction = this.correction();
+    if (correction === null) {
+      return null;
+    }
+    const postValidation = correction.post_validation;
+    const status = correction.final_status ?? postValidation?.final_status ?? null;
+    const iterations = correction.iterations ?? postValidation?.iterations ?? [];
+    const remainingTargets =
+      correction.remaining_targets ?? postValidation?.remaining_targets ?? [];
+    if (status === null && iterations.length === 0 && remainingTargets.length === 0) {
+      return null;
+    }
+    const resolved = correction.issues_resolved ?? postValidation?.issues_resolved ?? [];
+    const remaining = correction.issues_remaining ?? postValidation?.issues_remaining ?? [];
+    const introduced = correction.issues_new ?? postValidation?.issues_new ?? [];
+    const reason = correction.final_reason ?? postValidation?.final_reason ?? null;
+
+    return {
+      label: status === null ? 'Resultado não informado' : FINAL_STATUS_LABELS[status],
+      tone: status === null ? 'neutral' : FINAL_STATUS_TONES[status],
+      reason: finalReasonLabel(reason),
+      iterations,
+      resolvedCount: resolved.length,
+      remainingCount: remaining.length,
+      newCount: introduced.length,
+      remainingTargets,
+    };
+  });
+
+  protected readonly jobPresentation = computed<JobPresentation | null>(() => {
+    const job = this.job();
+    if (job === null) {
+      return null;
+    }
+    const label = JOB_STATUS_LABELS[job.status] ?? job.status;
+    const tone = JOB_STATUS_TONES[job.status] ?? 'neutral';
+    const progress = job.progress;
+    const next = JOB_NEXT_ACTION_LABELS[progress.next_action] ?? progress.next_action;
+    const maxIterations = progress.max_iterations || job.max_iterations;
+    const iteration =
+      maxIterations > 0
+        ? `iteração ${progress.iteration} de ${maxIterations}`
+        : `iteração ${progress.iteration}`;
+    return {
+      label,
+      tone,
+      message: `${iteration} · ${progress.completed_targets} concluído(s) · ${progress.remaining_targets} restante(s) · próximo passo: ${next}`,
+    };
+  });
+
   protected decisionLabel(status: CorrectionStatus): string {
     return DECISION_LABELS[status];
   }
@@ -250,8 +376,12 @@ export class CorrectionPanelComponent {
     return issueLocation(issue, this.file());
   }
 
+  protected findingState(issue: AnalysisIssue) {
+    return issueStateBadge(issue);
+  }
+
   protected async request(): Promise<void> {
-    if (this.requesting()) {
+    if (this.requesting() || this.jobBusy()) {
       return;
     }
     if (this.source().trim() === '') {
@@ -306,6 +436,117 @@ export class CorrectionPanelComponent {
       if (generation === this.generation) {
         this.requesting.set(false);
         this.busyChange.emit(false);
+      }
+    }
+  }
+
+  /**
+   * Starts a resumeable full-correction job and drives it one `advance` at a
+   * time. A second click (or a concurrent caller) is ignored while the job is
+   * busy, so the same iteration is never advanced twice.
+   */
+  protected async startJob(): Promise<void> {
+    if (this.jobBusy() || !this.isFull() || !this.authenticated() || !this.canRequest()) {
+      return;
+    }
+    const generation = this.generation;
+    this.jobBusy.set(true);
+    this.busyChange.emit(true);
+    this.copied.set(false);
+    this.job.set(null);
+    this.status.set({ tone: 'loading', message: 'Criando job de correção em etapas…' });
+
+    try {
+      const created = await this.api.createCorrectionJob(this.requestPayload());
+      if (generation !== this.generation) {
+        return;
+      }
+      this.job.set(created);
+      const info = await this.advanceJob(created, generation);
+      if (generation !== this.generation || info === null) {
+        return;
+      }
+      await this.finishJob(info, generation);
+    } catch (error) {
+      if (isAbortError(error) || generation !== this.generation) {
+        return;
+      }
+      this.status.set({
+        tone:
+          isApiError(error) && error.status !== null && error.status >= 500 ? 'error' : 'warning',
+        message: jobErrorMessage(error),
+      });
+    } finally {
+      if (generation === this.generation) {
+        this.jobBusy.set(false);
+        this.busyChange.emit(false);
+      }
+    }
+  }
+
+  /**
+   * Polls the job, advances exactly one iteration when the backend asks for it,
+   * and repeats until `next_action` is no longer `advance`.
+   */
+  private async advanceJob(
+    start: CorrectionJobInfo,
+    generation: number,
+  ): Promise<CorrectionJobInfo | null> {
+    let current = start;
+    let advances = 0;
+    // ``max_iterations`` is derived by the backend from the job's own targets;
+    // the local constant is only a fallback for older payloads. The backend
+    // still owns the absolute safety cap, so the client must not stop a
+    // legitimate job at the old fixed 25 advances.
+    const advanceLimit = Math.max(MAX_JOB_ADVANCES, current.max_iterations || 0);
+
+    while (current.progress.next_action === 'advance' && advances < advanceLimit) {
+      const polled = await this.api.getCorrectionJob(current.id);
+      if (generation !== this.generation) {
+        return null;
+      }
+      current = polled;
+      this.job.set(current);
+      if (current.progress.next_action !== 'advance') {
+        break;
+      }
+
+      const advanced = await this.api.advanceCorrectionJob(current.id);
+      if (generation !== this.generation) {
+        return null;
+      }
+      current = advanced;
+      this.job.set(current);
+      advances += 1;
+    }
+    return current;
+  }
+
+  private async finishJob(job: CorrectionJobInfo, generation: number): Promise<void> {
+    const terminal = job.final_status ?? null;
+    this.status.set({
+      tone: terminal === 'complete' ? 'success' : terminal === null ? 'info' : 'warning',
+      message: jobDoneMessage(job),
+    });
+
+    // The job endpoints return progress only. When the analysis is known, the
+    // persisted correction can be resolved through the regular list endpoint.
+    const analysisId = this.analysisId();
+    if (terminal !== null && analysisId !== null) {
+      try {
+        const corrections = await this.api.listCorrections(analysisId);
+        if (generation !== this.generation) {
+          return;
+        }
+        const found = corrections.find(
+          (item) => item.job?.id === job.id || item.job?.job_id === job.id,
+        );
+        if (found !== undefined) {
+          this.correction.set(found);
+        }
+      } catch {
+        // Progress is still valid even if the persisted correction cannot be
+        // loaded; the review panel stays available on the next reload.
       }
     }
   }
@@ -512,6 +753,36 @@ function validationPresentation(
         ...details,
       };
   }
+}
+
+function finalReasonLabel(reason: string | null | undefined): string | null {
+  const code = (reason ?? '').trim();
+  if (code === '') {
+    return null;
+  }
+  return FINAL_REASON_LABELS[code] ?? code;
+}
+
+function jobDoneMessage(job: CorrectionJobInfo): string {
+  switch (job.final_status) {
+    case 'complete':
+      return 'Correção em etapas concluída. Revise o código e a validação local antes de decidir.';
+    case 'partial':
+      return 'Correção em etapas parcial: alguns problemas não foram corrigidos. Veja a lista abaixo.';
+    case 'blocked':
+      return 'Correção em etapas bloqueada: a IA não conseguiu evoluir o código com segurança.';
+    case 'failed':
+      return 'A correção em etapas falhou. Revise os problemas restantes antes de tentar novamente.';
+    default:
+      return `Job pausado na iteração ${job.progress.iteration}. Continue para processar as etapas restantes.`;
+  }
+}
+
+function jobErrorMessage(error: unknown): string {
+  if (isApiError(error) && error.status === 409) {
+    return 'Outra solicitação já está avançando este job. Aguarde e tente novamente.';
+  }
+  return correctionErrorMessage(error);
 }
 
 function correctionErrorMessage(error: unknown): string {

@@ -125,7 +125,7 @@ async def test_orchestrator_language_request_wins_over_python_like_content(
 
 
 @pytest.mark.asyncio
-async def test_orchestrator_keeps_python_on_the_legacy_code_agent() -> None:
+async def test_orchestrator_routes_python_code_to_the_python_validator() -> None:
     result = await OrchestratorAgent().execute(
         {
             "task": "code",
@@ -135,13 +135,14 @@ async def test_orchestrator_keeps_python_on_the_legacy_code_agent() -> None:
     )
 
     assert result["status"] == "completed"
-    assert result["delegated_to"] == "code_agent"
-    assert result["result"]["agent"] == "code_agent"
+    assert result["delegated_to"] == ["language_agent"]
+    assert result["result"]["agent"] == "language_agent"
+    assert result["result"]["language"] == "python"
     assert result["result"]["score"] == 100
 
 
 @pytest.mark.asyncio
-async def test_orchestrator_keeps_the_legacy_python_full_analysis() -> None:
+async def test_orchestrator_python_full_analysis_uses_the_validator_and_advisories() -> None:
     result = await OrchestratorAgent().execute(
         {
             "task": "full_analysis",
@@ -155,12 +156,13 @@ async def test_orchestrator_keeps_the_legacy_python_full_analysis() -> None:
     )
 
     assert result["delegated_to"] == [
-        "code_agent",
+        "language_agent",
         "test_agent",
         "docs_agent",
         "report_agent",
     ]
     assert result["result"]["report"]["agent"] == "report_agent"
+    assert result["result"]["report"]["analyses"]["code"]["agent"] == "language_agent"
 
 
 @pytest.mark.asyncio

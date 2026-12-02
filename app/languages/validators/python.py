@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import ast
 import builtins
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.languages.base import (
     Detection,
@@ -676,6 +676,46 @@ class PythonValidator:
                 },
                 "coverage": dict(COVERAGE),
             },
+        )
+
+    def validate_local(
+        self,
+        source: str,
+        context: ValidationContext | None = None,
+    ) -> list[LanguageIssue]:
+        """Return findings that remain valid for one top-level block.
+
+        ``undefined_name`` is intentionally excluded: a top-level chunk cannot
+        see bindings from the other chunks. It is emitted by ``validate_global``
+        against the whole file.
+        """
+        result = self.validate(source, context)
+        return [issue for issue in result.issues if issue.cause != "undefined_name"]
+
+    def validate_global(
+        self,
+        source: str,
+        context: ValidationContext | None = None,
+    ) -> ValidationResult:
+        """Return whole-file findings (cross-block name resolution).
+
+        The full validation still runs; only the cross-block cause is kept here
+        so the chunked pipeline can merge it with the local passes without
+        duplicating syntax/literal findings.
+        """
+        result = self.validate(source, context)
+        issues = tuple(
+            issue for issue in result.issues if issue.cause == "undefined_name"
+        )
+        return replace(
+            result,
+            issues=issues,
+            score=compute_score(issues),
+            summary=(
+                f"Python static analysis reported {len(issues)} issue(s)."
+                if issues
+                else "Python static analysis found no issues."
+            ),
         )
 
     def _semantic_issues(

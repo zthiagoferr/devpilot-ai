@@ -82,6 +82,15 @@ def _assert_normalized_result(result: dict) -> None:
     assert isinstance(result["summary"], str)
     assert isinstance(result["issues"], list)
     assert isinstance(result["report"], dict)
+    # Canonical single counting: the total can never drift from the list.
+    assert result["total_issues"] == len(result["issues"])
+    assert result["issue_counts"]["total"] == result["total_issues"]
+    assert (
+        result["issue_counts"]["errors"]
+        + result["issue_counts"]["recommendations"]
+        == result["total_issues"]
+    )
+    assert result["analysis_completeness"] in {"complete", "partial", "incomplete"}
 
 
 def test_create_analysis_persists_and_normalizes_result(analysis_client) -> None:
@@ -106,7 +115,9 @@ def test_create_analysis_persists_and_normalizes_result(analysis_client) -> None
     assert data["repository_url"] is None
     assert data["created_at"]
     _assert_normalized_result(data["result"])
-    assert data["result"]["score"] < 100
+    # The primary code analyzer found no structural problem in this valid
+    # source; documentation warnings no longer drag the code score down.
+    assert data["result"]["score"] == 100
 
     # The consolidated ReportAgent output is embedded in the persisted result.
     report = data["result"]["report"]
@@ -198,7 +209,9 @@ def test_create_analysis_reports_syntax_error_as_completed(analysis_client) -> N
     data = response.json()
 
     assert data["status"] == "completed"
-    assert data["result"]["score"] == 0
+    # The Python validator grades a critical syntax error at 50 instead of the
+    # legacy binary 0, while the legacy CodeAgent keeps its own 0/100 contract.
+    assert data["result"]["score"] == 50
     assert data["result"]["issues"]
     assert any(
         issue.get("severity") == "critical"
@@ -206,12 +219,14 @@ def test_create_analysis_reports_syntax_error_as_completed(analysis_client) -> N
     )
 
     # The same blocking syntax error is reported by several agents and must be
-    # collapsed into a single finding.
+    # collapsed into a single finding, with the reporting agents recorded.
     keys = [
         (issue.get("severity"), issue.get("message"), issue.get("line"))
         for issue in data["result"]["issues"]
     ]
     assert len(keys) == len(set(keys))
+    assert data["result"]["total_issues"] == len(data["result"]["issues"]) == 1
+    assert len(data["result"]["issues"][0]["provenance"]) == 3
 
 
 @pytest.mark.parametrize("task", ["code_analysis", "full_analysis", "code", "tests", "docs"])
@@ -232,6 +247,36 @@ def test_create_analysis_accepts_supported_tasks(analysis_client, task) -> None:
     assert data["task"] == task
     assert data["status"] == "completed"
     _assert_normalized_result(data["result"])
+
+
+def test_repository_context_omitted_files_are_reported_as_incomplete(
+    analysis_client,
+) -> None:
+    client, _ = analysis_client
+
+    response = client.post(
+        "/analyses",
+        json={
+            "task": "code",
+            "project_name": "omitted-project",
+            "source_code": "const value = 1;\n",
+            "file_path": "app.js",
+            "repository_context": {
+                "files": [],
+                "paths": ["app.js", "huge.js"],
+                "tree_complete": True,
+                "omitted_files": [
+                    {"path": "huge.js", "reason": "max_file_bytes"}
+                ],
+            },
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    result = response.json()["result"]
+    assert result["analysis_completeness"] == "incomplete"
+    assert "skipped_files:1" in result["completeness_reasons"]
+    assert result["diagnostics"]["source_truncated"] is False
 
 
 def test_create_analysis_rejects_unknown_and_development_tasks(
@@ -307,6 +352,41 @@ def test_get_analysis_with_unknown_id_returns_404(analysis_client) -> None:
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Analysis not found"
+
+
+def test_normalized_result_exposes_chunking_diagnostics() -> None:
+    from app.services.analysis import AnalysisService
+
+    orchestration = {
+        "result": {
+            "agent": "language_agent",
+            "language": "javascript",
+            "score": 90,
+            "summary": "ok",
+            "issues": [],
+            "analysis_metadata": {
+                "chunked": True,
+                "chunks": 3,
+                "failed_chunks": 1,
+                "line_count": 9_001,
+                "analyzed_bytes": 250_000,
+                "source_truncated": False,
+                "analysis_completeness": "incomplete",
+                "completeness_reasons": ["failed_chunks:1"],
+            },
+        }
+    }
+
+    result = AnalysisService._normalize_result(orchestration)
+
+    assert result["diagnostics"]["chunked"] is True
+    assert result["diagnostics"]["chunks"] == 3
+    assert result["diagnostics"]["failed_chunks"] == 1
+    assert result["diagnostics"]["line_count"] == 9_001
+    assert result["diagnostics"]["analyzed_bytes"] == 250_000
+    assert result["diagnostics"]["source_truncated"] is False
+    assert result["analysis_completeness"] == "incomplete"
+    assert "failed_chunks:1" in result["completeness_reasons"]
 
 
 @pytest.mark.asyncio
@@ -390,9 +470,10 @@ def test_create_analysis_without_llm_api_key_returns_real_ast_result(
 
         # Real, deterministic analysis: a score, a summary and issues.
         assert isinstance(result["score"], int)
-        assert result["score"] < 100
+        assert result["score"] == 100
         assert isinstance(result["summary"], str)
         assert result["issues"]
+        assert result["total_issues"] == len(result["issues"])
         # No LLM configured means no fabricated insights.
         assert "insights" not in result
     finally:

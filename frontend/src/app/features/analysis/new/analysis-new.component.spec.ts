@@ -386,6 +386,59 @@ describe('AnalysisNewComponent', () => {
     expect(element.textContent).toContain('Sem análise de execução ou semântica');
   });
 
+  it('shows an explicit completeness banner and a lower-bound count when incomplete', async () => {
+    createAnalysis.mockResolvedValue({
+      ...ADVPL_ANALYSIS,
+      result: {
+        ...ADVPL_ANALYSIS.result,
+        analysis_completeness: 'incomplete',
+        completeness_reasons: ['source_truncated', 'skipped_files:2'],
+        issue_counts: { total: 1, errors: 1, recommendations: 0 },
+      },
+    });
+    const fixture = TestBed.createComponent(AnalysisNewComponent);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+
+    type(inputByLabel(element, 'Nome do projeto'), 'Incompleta');
+    type(textareaByLabel(element, 'Código-fonte'), 'If .T.\n');
+    element
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle(fixture);
+
+    expect(element.textContent).toContain('Análise incompleta');
+    expect(element.textContent).toContain('parte do código-fonte não foi analisada');
+    expect(element.textContent).toContain('2 arquivos omitidos');
+    expect(element.textContent).toContain('≥ 1 problema');
+  });
+
+  it('does not show a completeness banner when the analysis is complete', async () => {
+    createAnalysis.mockResolvedValue({
+      ...ADVPL_ANALYSIS,
+      result: {
+        ...ADVPL_ANALYSIS.result,
+        analysis_completeness: 'complete',
+        completeness_reasons: [],
+        issue_counts: { total: 1, errors: 1, recommendations: 0 },
+      },
+    });
+    const fixture = TestBed.createComponent(AnalysisNewComponent);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+
+    type(inputByLabel(element, 'Nome do projeto'), 'Completa');
+    type(textareaByLabel(element, 'Código-fonte'), 'If .T.\n');
+    element
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle(fixture);
+
+    expect(element.textContent).not.toContain('Análise incompleta');
+    expect(element.textContent).not.toContain('Análise parcial');
+    expect(element.textContent).toContain('1 problema');
+  });
+
   it('marks the score as unavailable when the validator failed', async () => {
     createAnalysis.mockResolvedValue({
       ...ADVPL_ANALYSIS,

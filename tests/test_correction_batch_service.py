@@ -696,7 +696,8 @@ async def test_foreign_analysis_is_not_visible_to_the_caller(
 
 
 @pytest.mark.asyncio
-async def test_too_many_issues_fails_the_item_with_its_reason(session) -> None:
+async def test_multiple_issues_are_batched_without_a_422(session) -> None:
+    """The old per-request issue cap is gone; it only sets the batch size."""
     provider = _MappingProvider({"src/a.py": FIXED_A})
     service = _service(
         session,
@@ -724,12 +725,11 @@ async def test_too_many_issues_fails_the_item_with_its_reason(session) -> None:
     response = await service.create_batch(request, user_id=None)
 
     item = response.results[0]
-    assert item.status == "failed"
-    assert item.reason == "too_many_issues"
-    assert item.error_status == 422
-    assert item.correction is None
+    assert item.status == "completed"
+    assert item.reason is None
+    assert item.correction is not None
     assert item.issues_targeted == 2
-    assert provider.prompts == []
+    assert provider.prompts
 
 
 @pytest.mark.asyncio

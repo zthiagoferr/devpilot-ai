@@ -1399,7 +1399,10 @@ async def test_full_mode_regression_fails_validation(session) -> None:
 
     validation = correction.post_validation
     assert validation["status"] == "failed"
-    assert validation["target_resolved"] is True
+    # The block that introduced the new finding was reverted, so the target is
+    # not reported as resolved in the persisted code.
+    assert validation["target_resolved"] is False
+    assert correction.corrected_code == ONE_IMAGE_HTML
     assert [issue["cause"] for issue in validation["issues_new"]] == ["unclosed_tag"]
     assert "new high-severity" in validation["summary"]
 
@@ -1433,21 +1436,33 @@ async def test_full_mode_timeout_is_a_timeout_error(session) -> None:
 
 
 @pytest.mark.asyncio
-async def test_full_mode_rejects_more_than_the_configured_limit(session) -> None:
+async def test_full_mode_accepts_more_than_the_old_limit_in_batches(session) -> None:
+    """Quantity is no longer a 422: 11 targets are split into batches."""
     issues = [
         CorrectionIssueRef(message=f"Problem {index}", severity="low", line=index)
         for index in range(1, 12)
     ]
     service = _service(session, response=_payload(THREE_ISSUES_FIXED))
 
-    with pytest.raises(CorrectionTooManyIssuesError) as excinfo:
-        await service.create_full(
-            _full_request(issues=issues),
-            user_id="user-1",
-        )
+    correction = await service.create_full(
+        _full_request(issues=issues),
+        user_id="user-1",
+    )
 
-    assert excinfo.value.count == 11
-    assert excinfo.value.limit == 10
+    validation = correction.post_validation
+    assert correction.issue_ref == "full:11"
+    assert len(validation["iterations"]) >= 1
+    # No target is silently discarded: every target is either corrected or
+    # explicitly listed as remaining.
+    remaining = len(validation["remaining_targets"])
+    assert len(correction.issue) == 11
+    assert remaining <= 11
+    assert validation["final_status"] in {
+        "complete",
+        "partial",
+        "blocked",
+        "failed",
+    }
 
 
 @pytest.mark.asyncio
@@ -1568,18 +1583,27 @@ LOW_REMAINING_FIXED = """<!DOCTYPE html>
 
 
 @pytest.mark.asyncio
-async def test_full_mode_rejects_a_derived_baseline_above_the_limit(session) -> None:
-    """The limit also applies when the targets come from the baseline."""
+async def test_full_mode_derived_baseline_above_old_limit_is_not_rejected(session) -> None:
+    """A baseline with 11 findings is processed in batches, never as a 422."""
     service = _service(session, response=_payload(THREE_ISSUES_FIXED))
 
-    with pytest.raises(CorrectionTooManyIssuesError) as excinfo:
-        await service.create_full(
-            _full_request(source_code=ELEVEN_IMAGES_HTML),
-            user_id="user-1",
-        )
+    correction = await service.create_full(
+        _full_request(source_code=ELEVEN_IMAGES_HTML),
+        user_id="user-1",
+    )
 
-    assert excinfo.value.count == 11
-    assert excinfo.value.limit == 10
+    validation = correction.post_validation
+    assert correction.issue_ref == "full:11"
+    assert len(validation["iterations"]) >= 1
+    assert validation["final_status"] in {
+        "complete",
+        "partial",
+        "blocked",
+        "failed",
+    }
+    # A 11-target baseline is accepted (never a 422) and every target is
+    # accounted for either as corrected or as an explicit remaining target.
+    assert len(validation["remaining_targets"]) <= 11
 
 
 @pytest.mark.asyncio

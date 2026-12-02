@@ -38,6 +38,13 @@ class RepositoryContextFile(BaseModel):
     language: str | None = None
 
 
+class RepositoryOmittedFile(BaseModel):
+    """A file the repository loader could not include, with the reason."""
+
+    path: str = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=1, max_length=200)
+
+
 class RepositoryContext(BaseModel):
     """Optional repository context; relations never change score or issues."""
 
@@ -47,6 +54,9 @@ class RepositoryContext(BaseModel):
     truncated: bool = False
     apps_json: dict[str, Any] | None = None
     apps_json_path: str | None = None
+    # Additive: files the loader skipped (too large, unavailable, budget).
+    # They never carry source code, only a bounded path/reason pair.
+    omitted_files: list[RepositoryOmittedFile] = Field(default_factory=list)
 
 
 class CodeAnalysisRequest(BaseModel):
@@ -127,15 +137,28 @@ class AnalysisIssue(BaseModel):
     analysis_kind: str | None = None
     code: str | None = None
     rule_id: str | None = None
+    # Additive canonical-diagnostic fields. They stay optional so legacy
+    # payloads (and the historical Python response shape) keep working.
+    id: str | None = None
+    kind: str | None = None
+    state: str | None = None
+    provenance: list[str] | None = None
+    occurrence: int | None = None
+    fingerprint_version: int | None = None
 
     @model_serializer(mode="wrap")
-    def _serialize(self, handler: Any) -> Any:
+    def _serialize(self, handler: Any):
         """Keep the legacy issue shape while exposing the new fields.
 
         ``severity``/``message``/``line`` have always been part of the payload
         (including an explicit ``line: null``). The multi-language fields were
         added later, so a ``None`` value means "not applicable" and is omitted
         instead of changing the historical Python response shape.
+
+        The return annotation is intentionally omitted: Pydantic infers the
+        serialization JSON schema from it, and ``Any`` would make FastAPI
+        publish an empty schema. Without it the model fields remain visible in
+        OpenAPI while this hook still prunes ``None`` values.
         """
         data = handler(self)
         if isinstance(data, dict):
@@ -148,6 +171,12 @@ class AnalysisIssue(BaseModel):
                 "analysis_kind",
                 "code",
                 "rule_id",
+                "id",
+                "kind",
+                "state",
+                "provenance",
+                "occurrence",
+                "fingerprint_version",
             ):
                 if data.get(key) is None:
                     data.pop(key, None)
@@ -173,6 +202,35 @@ class CodeAnalysisResult(BaseModel):
     score_status: str = "evaluated"
     # Additive: deterministic checks and limitations declared by the validator.
     coverage: dict[str, Any] | None = None
+    # Additive: canonical counting and completeness (see
+    # docs/architecture/diagnostics.md). ``total_issues`` always equals the
+    # length of the deduplicated ``issues`` list when present.
+    total_issues: int | None = None
+    issue_counts: dict[str, Any] | None = None
+    analysis_completeness: str | None = None
+    completeness_reasons: list[str] | None = None
+    diagnostics: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: Any):
+        """Omit the additive counting fields until they are actually computed.
+
+        As in :class:`AnalysisIssue`, the return annotation is omitted so
+        FastAPI keeps the model fields in OpenAPI instead of publishing an
+        empty serialization schema.
+        """
+        data = handler(self)
+        if isinstance(data, dict):
+            for key in (
+                "total_issues",
+                "issue_counts",
+                "analysis_completeness",
+                "completeness_reasons",
+                "diagnostics",
+            ):
+                if data.get(key) is None:
+                    data.pop(key, None)
+        return data
 
 
 class OrchestratorStatus(BaseModel):

@@ -27,6 +27,53 @@ export type AnalysisKind = 'heuristic_validation' | 'ia_analysis' | 'official_va
 /** Confidence of a validation score, distinct from detection confidence. */
 export type ScoreStatus = 'evaluated' | 'partial' | 'skipped' | 'unavailable';
 
+/** Canonical classification of one diagnostic. */
+export type IssueKind = 'error' | 'recommendation';
+
+/** Lifecycle state of one diagnostic. */
+export type IssueState =
+  | 'detected'
+  | 'corrected'
+  | 'not_corrected'
+  | 'not_verifiable'
+  | 'false_positive'
+  | 'regressed';
+
+/** How completely the analysis covered its target. */
+export type AnalysisCompleteness = 'complete' | 'partial' | 'incomplete';
+
+/**
+ * Canonical counts derived from the deduplicated issue list.
+ *
+ * The backend guarantees `total === errors + recommendations` and that `total`
+ * equals the length of `issues`; the UI must display these values instead of
+ * parsing counts from a summary string.
+ */
+export interface IssueCounts {
+  readonly total: number;
+  readonly errors: number;
+  readonly recommendations: number;
+  readonly by_severity?: Readonly<Record<string, number>> | null;
+  readonly by_state?: Readonly<Record<string, number>> | null;
+}
+
+/** Additive diagnostics metadata (chunking, counting and coverage flags). */
+export interface AnalysisDiagnostics {
+  readonly version?: number | null;
+  readonly total?: number | null;
+  readonly unique_base_ids?: number | null;
+  readonly by_rule?: Readonly<Record<string, number>> | null;
+  readonly chunked?: boolean | null;
+  readonly chunks?: number | null;
+  readonly failed_chunks?: number | null;
+  readonly line_count?: number | null;
+  readonly analyzed_bytes?: number | null;
+  readonly source_truncated?: boolean | null;
+  readonly unsplittable?: boolean | null;
+  readonly checks_disabled?: readonly string[] | null;
+  readonly [key: string]: unknown;
+}
+
 /** What a validator checked and which limits apply to its findings. */
 export interface AnalysisCoverage {
   readonly score_status?: ScoreStatus | null;
@@ -46,6 +93,13 @@ export interface AnalysisIssue {
   readonly analysis_kind?: AnalysisKind | null;
   readonly code?: string | null;
   readonly rule_id?: string | null;
+  /** Canonical occurrence identity (`base_id:occurrence` fingerprint). */
+  readonly id?: string | null;
+  readonly kind?: IssueKind | null;
+  readonly state?: IssueState | null;
+  readonly provenance?: readonly string[] | null;
+  readonly occurrence?: number | null;
+  readonly fingerprint_version?: number | null;
 }
 
 export interface AnalysisResult {
@@ -65,6 +119,14 @@ export interface AnalysisResult {
   readonly score_status?: ScoreStatus | null;
   /** Coverage keyed by language; absent on legacy or Python-only payloads. */
   readonly coverage?: Readonly<Record<string, AnalysisCoverage>> | null;
+  /** Additive chunking/counting metadata (version, chunks, line_count, ...). */
+  readonly diagnostics?: AnalysisDiagnostics | null;
+  /** Whether the analysis covered the whole source (complete/partial/incomplete). */
+  readonly analysis_completeness?: AnalysisCompleteness | null;
+  readonly completeness_reasons?: readonly string[] | null;
+  /** Always the length of the deduplicated `issues` list when present. */
+  readonly total_issues?: number | null;
+  readonly issue_counts?: IssueCounts | null;
 }
 
 export interface Analysis {
@@ -85,6 +147,12 @@ export interface RepositoryContextFile {
   readonly language?: string | null;
 }
 
+/** One eligible file the repository loader could not include. */
+export interface RepositoryOmittedFile {
+  readonly path: string;
+  readonly reason: string;
+}
+
 /** Optional deterministic repository metadata sent with an analysis. */
 export interface RepositoryContext {
   readonly files: readonly RepositoryContextFile[];
@@ -93,6 +161,8 @@ export interface RepositoryContext {
   readonly truncated?: boolean;
   readonly apps_json?: Readonly<Record<string, unknown>> | null;
   readonly apps_json_path?: string | null;
+  /** Additive: files skipped by size/budget/availability limits. */
+  readonly omitted_files?: readonly RepositoryOmittedFile[] | null;
 }
 
 export interface CreateAnalysisRequest {
@@ -168,6 +238,11 @@ export interface Relations {
   readonly error?: string | null;
 }
 
+export interface RepositorySkippedFile {
+  readonly path: string;
+  readonly reason: string;
+}
+
 export interface RepositoryLoad {
   readonly files: readonly RepositoryFile[];
   readonly truncated: boolean;
@@ -176,6 +251,10 @@ export interface RepositoryLoad {
   readonly tree_complete?: boolean;
   readonly relations?: Relations | null;
   readonly protheus?: ProtheusAppsJson | null;
+  /** Additive: eligible files omitted by limits, with a stable reason. */
+  readonly skipped?: readonly RepositorySkippedFile[] | null;
+  readonly skipped_count?: number | null;
+  readonly completeness?: 'complete' | 'partial' | 'incomplete' | null;
 }
 
 /** Issue reference sent when requesting one AI correction. */
@@ -187,6 +266,9 @@ export interface CorrectionIssueRef {
   readonly rule_id?: string | null;
   readonly code?: string | null;
   readonly cause?: string | null;
+  /** Additive canonical identity; makes matching position-insensitive. */
+  readonly base_id?: string | null;
+  readonly id?: string | null;
 }
 
 /** Repository path metadata used by the post-validation reference checks. */
@@ -221,6 +303,60 @@ export type CorrectionStatus = 'pending' | 'approved' | 'rejected';
 export type PostValidationStatus = 'passed' | 'failed' | 'not_run';
 export type CorrectionExportFormat = 'corrected' | 'diff' | 'json';
 
+/** Aggregated outcome of an iterative (full) correction. */
+export type CorrectionFinalStatus = 'complete' | 'partial' | 'blocked' | 'failed';
+
+/** One engine iteration: one LLM call and its deterministic verification. */
+export interface CorrectionIteration {
+  readonly iteration: number;
+  readonly batch?: number | null;
+  readonly block?: string | null;
+  readonly block_start_line?: number | null;
+  readonly block_end_line?: number | null;
+  readonly target_ids?: readonly string[] | null;
+  readonly states?: Readonly<Record<string, string>> | null;
+  readonly corrected?: number | null;
+  readonly not_corrected?: number | null;
+  readonly not_verifiable?: number | null;
+  readonly regressed?: number | null;
+  readonly new_issues?: number | null;
+  readonly reverted?: boolean | null;
+  readonly reason?: string | null;
+  readonly elapsed_ms?: number | null;
+}
+
+/** Read-only progress of a resumeable correction job. */
+export interface CorrectionJobProgress {
+  readonly iteration: number;
+  readonly max_iterations: number;
+  readonly file?: string | null;
+  readonly block?: string | null;
+  readonly block_start_line?: number | null;
+  readonly block_end_line?: number | null;
+  readonly state: string;
+  readonly next_action: 'advance' | 'complete' | 'failed' | 'blocked';
+  readonly remaining_targets: number;
+  readonly completed_targets: number;
+}
+
+/** Representation of a persisted resumeable correction job. */
+export interface CorrectionJobInfo {
+  readonly id: string;
+  readonly job_id?: string | null;
+  readonly analysis_id?: string | null;
+  readonly status: 'queued' | 'running' | CorrectionFinalStatus;
+  readonly language: string;
+  readonly file?: string | null;
+  readonly iteration: number;
+  readonly max_iterations: number;
+  readonly budget_seconds: number;
+  readonly final_status?: CorrectionFinalStatus | null;
+  readonly last_error_code?: string | null;
+  readonly progress: CorrectionJobProgress;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
 export interface PostValidation {
   readonly status: PostValidationStatus;
   readonly target_resolved: boolean;
@@ -235,6 +371,15 @@ export interface PostValidation {
   readonly issues_new?: readonly AnalysisIssue[] | null;
   /** New low/info findings: visible, but they do not fail the status. */
   readonly issues_warnings?: readonly AnalysisIssue[] | null;
+  /** Aggregated iterative outcome (additive, empty on legacy payloads). */
+  readonly final_status?: CorrectionFinalStatus | null;
+  readonly final_reason?: string | null;
+  readonly iterations?: readonly CorrectionIteration[] | null;
+  /** Targets the engine could not resolve (still uncorrected). */
+  readonly remaining_targets?: readonly AnalysisIssue[] | null;
+  /** State of each canonical diagnostic id after the correction. */
+  readonly diagnostic_states?: Readonly<Record<string, string>> | null;
+  readonly job?: CorrectionJobInfo | null;
 }
 
 export interface Correction {
@@ -254,6 +399,16 @@ export interface Correction {
   readonly protheus_version: string | null;
   readonly created_at: string;
   readonly decided_at: string | null;
+  /** Additive mirrors of `post_validation` for full/iterative corrections. */
+  readonly final_status?: CorrectionFinalStatus | null;
+  readonly final_reason?: string | null;
+  readonly iterations?: readonly CorrectionIteration[] | null;
+  readonly issues_resolved?: readonly AnalysisIssue[] | null;
+  readonly issues_remaining?: readonly AnalysisIssue[] | null;
+  readonly issues_new?: readonly AnalysisIssue[] | null;
+  readonly remaining_targets?: readonly AnalysisIssue[] | null;
+  readonly diagnostic_states?: Readonly<Record<string, string>> | null;
+  readonly job?: CorrectionJobInfo | null;
 }
 
 export interface CorrectionDecision {

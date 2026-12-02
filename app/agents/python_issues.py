@@ -11,17 +11,27 @@ from __future__ import annotations
 from typing import Any
 
 PYTHON_SYNTAX_CAUSE = "python_syntax"
-PYTHON_SYNTAX_RULE_ID = "python_syntax_error"
+#: Canonical rule id (see ``app/diagnostics/catalog.py``). The same value the
+#: catalog derives for the Python validator, so a syntax error reported by the
+#: legacy agents collapses into one diagnostic with the validator finding.
+PYTHON_SYNTAX_RULE_ID = "PY-PYTHON_SYNTAX"
 
 
 def syntax_error_issue(exc: SyntaxError) -> dict[str, Any]:
-    """Return the enriched issue for a Python ``SyntaxError``."""
+    """Return the enriched issue for a Python ``SyntaxError``.
+
+    The message mirrors the deterministic Python validator
+    (``"Python syntax error: <msg>"``). Sharing message, cause, rule id and
+    position lets the aggregator merge the three legacy agents and the
+    validator into a single diagnostic with three provenances.
+    """
     issue: dict[str, Any] = {
         "severity": "critical",
-        "message": exc.msg,
+        "message": f"Python syntax error: {exc.msg}",
         "line": exc.lineno,
         "cause": PYTHON_SYNTAX_CAUSE,
         "rule_id": PYTHON_SYNTAX_RULE_ID,
+        "kind": "error",
     }
     offset = getattr(exc, "offset", None)
     if isinstance(offset, int) and offset > 0:

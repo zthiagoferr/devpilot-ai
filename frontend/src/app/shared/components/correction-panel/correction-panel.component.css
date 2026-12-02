@@ -72,6 +72,33 @@
   gap: 8px;
 }
 
+.correction__job {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #262626;
+  border-radius: var(--radius-sm);
+  background-color: #080808;
+}
+
+.correction__iteration-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.correction__iteration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
 .correction__findings {
   display: flex;
   flex-direction: column;
